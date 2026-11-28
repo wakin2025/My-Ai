@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -36,6 +37,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -127,6 +129,8 @@ class MainActivity : Activity() {
             "'প্লেট' / 'plate' -> 'PLAYit', 'চলো' -> 'Choo Lo', 'কে ছাড়িয়া' -> 'Kesariya'."
     }
 
+    private lateinit var bgImageView: ImageView
+    private lateinit var bgOverlay: View
     private lateinit var rootLayout: LinearLayout
     private lateinit var topBar: LinearLayout
     private lateinit var bottomWrapper: LinearLayout
@@ -167,6 +171,9 @@ class MainActivity : Activity() {
     @Volatile private var continuousMode = false
     @Volatile private var inForeground = false
     private var pcmDoneTask: Runnable? = null
+
+    private fun bgFile(): File = File(filesDir, "nabo_bg.jpg")
+    private fun hasCustomBg(): Boolean = bgFile().exists() && bgFile().length() > 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -231,11 +238,11 @@ class MainActivity : Activity() {
         val tv = TextView(this).apply {
             text = "নাবো ভাবছে..."
             textSize = 13.5f
-            setTextColor(if (dark) Color.parseColor("#93C5FD") else Color.parseColor("#1D4ED8"))
+            setTextColor(if (dark || hasCustomBg()) Color.parseColor("#93C5FD") else Color.parseColor("#1D4ED8"))
             setPadding(dp(14), dp(8), dp(14), dp(8))
             background = GradientDrawable().apply {
                 cornerRadius = dp(16).toFloat()
-                setColor(if (dark) Color.parseColor("#1E2430") else Color.parseColor("#E0ECFF"))
+                setColor(if (dark || hasCustomBg()) Color.parseColor("#CC1E2430") else Color.parseColor("#E0ECFF"))
             }
         }
         val row = LinearLayout(this).apply {
@@ -251,6 +258,9 @@ class MainActivity : Activity() {
 
     private fun renderWelcomeScreen() {
         val dark = ThemeStore.isDark(this)
+        val hasBg = hasCustomBg()
+        val lightText = dark || hasBg
+
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -274,7 +284,7 @@ class MainActivity : Activity() {
             text = "হ্যালো ওয়াকিন! আমি নাবো"
             textSize = 21f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(if (dark) Color.WHITE else Color.parseColor("#0F172A"))
+            setTextColor(if (lightText) Color.WHITE else Color.parseColor("#0F172A"))
             gravity = Gravity.CENTER
             setPadding(0, dp(14), 0, dp(4))
         }
@@ -283,7 +293,7 @@ class MainActivity : Activity() {
         val sub = TextView(this).apply {
             text = "আজ কীভাবে সাহায্য করতে পারি?"
             textSize = 14f
-            setTextColor(if (dark) Color.parseColor("#94A3B8") else Color.parseColor("#64748B"))
+            setTextColor(if (lightText) Color.parseColor("#E2E8F0") else Color.parseColor("#64748B"))
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(20))
         }
@@ -300,13 +310,19 @@ class MainActivity : Activity() {
             val chip = TextView(this).apply {
                 text = label
                 textSize = 14f
-                setTextColor(if (dark) Color.parseColor("#E2E8F0") else Color.parseColor("#1E293B"))
+                setTextColor(if (lightText) Color.parseColor("#F1F5F9") else Color.parseColor("#1E293B"))
                 setPadding(dp(16), dp(11), dp(16), dp(11))
                 gravity = Gravity.CENTER
                 background = GradientDrawable().apply {
                     cornerRadius = dp(20).toFloat()
-                    setColor(if (dark) Color.parseColor("#1E222B") else Color.WHITE)
-                    setStroke(dp(1), if (dark) Color.parseColor("#334155") else Color.parseColor("#CBD5E1"))
+                    setColor(
+                        when {
+                            hasBg -> Color.parseColor("#BB1E222B")
+                            dark -> Color.parseColor("#1E222B")
+                            else -> Color.WHITE
+                        }
+                    )
+                    setStroke(dp(1), if (lightText) Color.parseColor("#55CBD5E1") else Color.parseColor("#CBD5E1"))
                 }
                 setOnClickListener {
                     speakReply = false
@@ -336,6 +352,7 @@ class MainActivity : Activity() {
 
     private fun renderBubble(role: String, text: String) {
         val dark = ThemeStore.isDark(this)
+        val hasBg = hasCustomBg()
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -381,7 +398,7 @@ class MainActivity : Activity() {
             "user" -> {
                 tv.background = GradientDrawable(
                     GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(Color.parseColor("#2563EB"), Color.parseColor("#6D28D9"))
+                    intArrayOf(Color.parseColor("#E62563EB"), Color.parseColor("#E66D28D9"))
                 ).apply {
                     cornerRadii = floatArrayOf(
                         dp(18).toFloat(), dp(18).toFloat(),
@@ -400,18 +417,24 @@ class MainActivity : Activity() {
                         dp(18).toFloat(), dp(18).toFloat(),
                         dp(18).toFloat(), dp(18).toFloat()
                     )
-                    setColor(if (dark) Color.parseColor("#1E222B") else Color.WHITE)
-                    setStroke(dp(1), if (dark) Color.parseColor("#2D3548") else Color.parseColor("#E2E8F0"))
+                    setColor(
+                        when {
+                            hasBg -> Color.parseColor("#CC1E222B")
+                            dark -> Color.parseColor("#1E222B")
+                            else -> Color.WHITE
+                        }
+                    )
+                    setStroke(dp(1), if (dark || hasBg) Color.parseColor("#44CBD5E1") else Color.parseColor("#E2E8F0"))
                 }
-                tv.setTextColor(if (dark) Color.parseColor("#F1F5F9") else Color.parseColor("#0F172A"))
+                tv.setTextColor(if (dark || hasBg) Color.parseColor("#F1F5F9") else Color.parseColor("#0F172A"))
             }
             else -> {
                 tv.setPadding(dp(12), dp(4), dp(12), dp(4))
                 tv.background = GradientDrawable().apply {
                     cornerRadius = dp(12).toFloat()
-                    setColor(if (dark) Color.parseColor("#1A1E26") else Color.parseColor("#E2E8F0"))
+                    setColor(if (dark || hasBg) Color.parseColor("#CC1A1E26") else Color.parseColor("#E2E8F0"))
                 }
-                tv.setTextColor(if (dark) Color.parseColor("#94A3B8") else Color.parseColor("#475569"))
+                tv.setTextColor(if (dark || hasBg) Color.parseColor("#CBD5E1") else Color.parseColor("#475569"))
             }
         }
         row.addView(tv)
@@ -431,7 +454,7 @@ class MainActivity : Activity() {
             stylePillBtn(micBtn, Color.parseColor("#DC2626"), Color.WHITE, 20)
             micBtn.text = "■"
         } else {
-            val dark = ThemeStore.isDark(this)
+            val dark = ThemeStore.isDark(this) || hasCustomBg()
             stylePillBtn(
                 micBtn,
                 if (dark) Color.parseColor("#283040") else Color.parseColor("#E2E8F0"),
@@ -444,30 +467,61 @@ class MainActivity : Activity() {
 
     private fun applyTheme() {
         val dark = ThemeStore.isDark(this)
-        window.statusBarColor = if (dark) Color.parseColor("#0B0F17") else Color.parseColor("#F8FAFC")
+        val hasBg = hasCustomBg()
+        val uiDark = dark || hasBg
 
-        rootLayout.setBackgroundColor(if (dark) Color.parseColor("#0B0F17") else Color.parseColor("#F1F5F9"))
-        topBar.setBackgroundColor(if (dark) Color.parseColor("#111827") else Color.WHITE)
-        bottomWrapper.setBackgroundColor(if (dark) Color.parseColor("#0B0F17") else Color.parseColor("#F1F5F9"))
+        window.statusBarColor = if (uiDark) Color.parseColor("#0B0F17") else Color.parseColor("#F8FAFC")
 
-        titleView.setTextColor(if (dark) Color.WHITE else Color.parseColor("#0F172A"))
-        statusLine.setTextColor(if (dark) Color.parseColor("#38BDF8") else Color.parseColor("#2563EB"))
+        if (hasBg) {
+            val bmp = try { BitmapFactory.decodeFile(bgFile().absolutePath) } catch (e: Exception) { null }
+            if (bmp != null) {
+                bgImageView.setImageBitmap(bmp)
+                bgImageView.visibility = View.VISIBLE
+                bgOverlay.visibility = View.VISIBLE
+                bgOverlay.setBackgroundColor(if (dark) Color.parseColor("#880B0F17") else Color.parseColor("#55000000"))
+                rootLayout.setBackgroundColor(Color.TRANSPARENT)
+                topBar.setBackgroundColor(Color.parseColor("#BB111827"))
+                bottomWrapper.setBackgroundColor(Color.TRANSPARENT)
+            } else {
+                bgImageView.visibility = View.GONE
+                bgOverlay.visibility = View.GONE
+                rootLayout.setBackgroundColor(if (dark) Color.parseColor("#0B0F17") else Color.parseColor("#F1F5F9"))
+                topBar.setBackgroundColor(if (dark) Color.parseColor("#111827") else Color.WHITE)
+                bottomWrapper.setBackgroundColor(if (dark) Color.parseColor("#0B0F17") else Color.parseColor("#F1F5F9"))
+            }
+        } else {
+            bgImageView.setImageDrawable(null)
+            bgImageView.visibility = View.GONE
+            bgOverlay.visibility = View.GONE
+            rootLayout.setBackgroundColor(if (dark) Color.parseColor("#0B0F17") else Color.parseColor("#F1F5F9"))
+            topBar.setBackgroundColor(if (dark) Color.parseColor("#111827") else Color.WHITE)
+            bottomWrapper.setBackgroundColor(if (dark) Color.parseColor("#0B0F17") else Color.parseColor("#F1F5F9"))
+        }
 
-        val headerBtnBg = if (dark) Color.parseColor("#1F2937") else Color.parseColor("#E2E8F0")
-        val headerBtnTxt = if (dark) Color.WHITE else Color.parseColor("#0F172A")
+        titleView.setTextColor(if (uiDark) Color.WHITE else Color.parseColor("#0F172A"))
+        statusLine.setTextColor(if (uiDark) Color.parseColor("#38BDF8") else Color.parseColor("#2563EB"))
+
+        val headerBtnBg = if (uiDark) Color.parseColor("#33FFFFFF") else Color.parseColor("#E2E8F0")
+        val headerBtnTxt = if (uiDark) Color.WHITE else Color.parseColor("#0F172A")
         stylePillBtn(newBtn, headerBtnBg, headerBtnTxt, 16)
         stylePillBtn(menuBtn, headerBtnBg, headerBtnTxt, 16)
 
         inputPill.background = GradientDrawable().apply {
             cornerRadius = dp(26).toFloat()
-            setColor(if (dark) Color.parseColor("#1A202C") else Color.WHITE)
-            setStroke(dp(1), if (dark) Color.parseColor("#2D3748") else Color.parseColor("#CBD5E1"))
+            setColor(
+                when {
+                    hasBg -> Color.parseColor("#CC1A202C")
+                    dark -> Color.parseColor("#1A202C")
+                    else -> Color.WHITE
+                }
+            )
+            setStroke(dp(1), if (uiDark) Color.parseColor("#44CBD5E1") else Color.parseColor("#CBD5E1"))
         }
-        input.setTextColor(if (dark) Color.WHITE else Color.parseColor("#0F172A"))
-        input.setHintTextColor(if (dark) Color.parseColor("#64748B") else Color.parseColor("#94A3B8"))
+        input.setTextColor(if (uiDark) Color.WHITE else Color.parseColor("#0F172A"))
+        input.setHintTextColor(if (uiDark) Color.parseColor("#94A3B8") else Color.parseColor("#94A3B8"))
 
-        val iconBg = if (dark) Color.parseColor("#283040") else Color.parseColor("#E2E8F0")
-        val iconTxt = if (dark) Color.WHITE else Color.parseColor("#0F172A")
+        val iconBg = if (uiDark) Color.parseColor("#283040") else Color.parseColor("#E2E8F0")
+        val iconTxt = if (uiDark) Color.WHITE else Color.parseColor("#0F172A")
         stylePillBtn(fileBtn, iconBg, iconTxt, 20)
         stylePillBtn(camBtn, iconBg, iconTxt, 20)
         updateMicVisual()
@@ -484,6 +538,36 @@ class MainActivity : Activity() {
             for (m in uiMessages) renderBubble(m.role, m.text)
         }
         scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
+    }
+
+    private fun onBgSettings() {
+        if (hasCustomBg()) {
+            AlertDialog.Builder(this)
+                .setTitle("Chat Background")
+                .setMessage("Notun chhobi set korbe naki background shoriye dibe?")
+                .setPositiveButton("Notun Chhobi") { _, _ -> pickBackgroundPhoto() }
+                .setNeutralButton("Remove") { _, _ ->
+                    bgFile().delete()
+                    applyTheme()
+                    addMessage("note", "Background shoriye dewa hoyeche")
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        } else {
+            pickBackgroundPhoto()
+        }
+    }
+
+    private fun pickBackgroundPhoto() {
+        try {
+            val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "image/*"
+            }
+            startActivityForResult(i, 103)
+        } catch (e: Exception) {
+            addMessage("note", "Gallery khola jayni: ${e.message}")
+        }
     }
 
     private fun onNewChat() {
@@ -564,6 +648,7 @@ class MainActivity : Activity() {
             if (FloatingBubbleService.running) "Floating Bubble (Messenger): ON" else "Floating Bubble (Messenger): OFF",
             if (SpeakerStore.isEnabled(this)) "MyVoice Lock: ON" else "MyVoice Lock: OFF",
             if (dark) "Theme: Dark Mode (Switch Light)" else "Theme: Light Mode (Switch Dark)",
+            if (hasCustomBg()) "Chat Background: Custom Photo (Change/Remove)" else "Chat Background (Gallery)",
             "Language: ${if (langTag == "bn-BD") "Bangla" else "English"}",
             "Voice: $voiceName",
             if (thinkMode) "Think Mode: ON" else "Think Mode: OFF",
@@ -585,26 +670,27 @@ class MainActivity : Activity() {
                     1 -> toggleFloatingBubble()
                     2 -> onMyVoice()
                     3 -> { ThemeStore.toggle(this); applyTheme() }
-                    4 -> {
+                    4 -> onBgSettings()
+                    5 -> {
                         langTag = if (langTag == "bn-BD") "en-US" else "bn-BD"
                         updateStatusLine()
                         addMessage("note", "Language: ${if (langTag == "bn-BD") "Bangla" else "English"}")
                     }
-                    5 -> nextVoice()
-                    6 -> {
+                    6 -> nextVoice()
+                    7 -> {
                         thinkMode = !thinkMode
                         updateStatusLine()
                         addMessage("note", if (thinkMode) "Think Mode ON" else "Think Mode OFF")
                     }
-                    7 -> onProjectSelect()
-                    8 -> onStyleSelect()
-                    9 -> onOpenCanvas()
-                    10 -> onOpenArtifact()
-                    11 -> askSettingsPin()
-                    12 -> onUninstallLock()
-                    13 -> askScreenPin()
-                    14 -> askAppPin()
-                    15 -> askKey()
+                    8 -> onProjectSelect()
+                    9 -> onStyleSelect()
+                    10 -> onOpenCanvas()
+                    11 -> onOpenArtifact()
+                    12 -> askSettingsPin()
+                    13 -> onUninstallLock()
+                    14 -> askScreenPin()
+                    15 -> askAppPin()
+                    16 -> askKey()
                 }
             }
             .setNegativeButton("Close", null)
@@ -844,6 +930,21 @@ class MainActivity : Activity() {
         } else if (requestCode == 102 && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
             handlePickedFile(uri)
+        } else if (requestCode == 103 && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            thread {
+                try {
+                    val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw Exception("Chhobi pora jayni")
+                    bgFile().writeBytes(bytes)
+                    runOnUiThread {
+                        applyTheme()
+                        addMessage("note", "Background set hoyeche!")
+                    }
+                } catch (e: Exception) {
+                    runOnUiThread { addMessage("note", "Background error: ${e.message}") }
+                }
+            }
         }
     }
 
@@ -1088,6 +1189,19 @@ class MainActivity : Activity() {
         val match = ViewGroup.LayoutParams.MATCH_PARENT
         val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
 
+        val outerFrame = FrameLayout(this)
+
+        bgImageView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            visibility = View.GONE
+        }
+        outerFrame.addView(bgImageView, FrameLayout.LayoutParams(match, match))
+
+        bgOverlay = View(this).apply {
+            visibility = View.GONE
+        }
+        outerFrame.addView(bgOverlay, FrameLayout.LayoutParams(match, match))
+
         rootLayout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
         topBar = LinearLayout(this).apply {
@@ -1177,7 +1291,8 @@ class MainActivity : Activity() {
         bottomWrapper.addView(inputPill, LinearLayout.LayoutParams(match, wrap))
         rootLayout.addView(bottomWrapper)
 
-        setContentView(rootLayout)
+        outerFrame.addView(rootLayout, FrameLayout.LayoutParams(match, match))
+        setContentView(outerFrame)
     }
 
     private fun getKey(): String =
