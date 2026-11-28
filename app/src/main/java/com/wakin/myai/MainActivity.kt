@@ -8,6 +8,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -32,7 +34,6 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
-import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -97,16 +98,16 @@ class MainActivity : Activity() {
             "nijer theke bole dio na je kaj hoye geche. Shomoy shob shomoy 24-hour e dao " +
             "(jemon ratri 9 tay = 21, bikel 4 tay = 16, shokal 7 tay = 7). " +
             "Alarm ba WhatsApp-er kotha user nijer na tulle tumi nijer theke tulbe na, kono offer-o dibe na. " +
-            "Kauke WhatsApp-e shomoy moto message pathate bolle schedule_whatsapp function bebohar koro: " +
-            "message-er lekha tumi nijei likho (user-er bhashay, chhoto, shundor, emoji dewa jay). " +
+            "Kauke WhatsApp-e shomoy moto message pathate bolle schedule_whatsapp, ar EKHONI (immediately) WhatsApp pathate bolle send_whatsapp_now, ar SMS pathate bolle send_sms_now call koro. " +
             "Contact-er naam Bangla-e bolle name_alt-e English banan, English-e bolle Bangla banan dao. " +
-            "User 'X minute por' ba 'ekhon theke' bolle schedule_whatsapp-e shudhu in_minutes dao " +
-            "(hour/minute dio na). 'ratri 9 tay'-er moto spasto shomoy bolle hour ar minute dao. " +
+            "User 'X minute por' ba 'ekhon theke' bolle schedule_whatsapp-e shudhu in_minutes dao. " +
             "User kono app khulte bolle open_app, kono app-e kichu search korte bolle search_in_app, " +
             "kono gaan ba video play korte bolle play_song, kono jaygay kichu likhte bolle type_text, " +
             "kauke call dite bolle make_call, torch jwalate/bondho korte bolle toggle_torch, " +
             "volume barate/komate bolle set_volume, kichu mone rakhte bolle save_memory, " +
             "abohawa jante chaile get_weather, ar ki message ba notification ashche porhte bolle read_notifications call koro. " +
+            "Battery koto percent jante chaile get_battery, phone silent/vibrate/ring mode korte bolle set_ringer_mode, " +
+            "ar 'Good morning' / shokaler update chaile morning_briefing call koro. " +
             "Notun live khobor, cricket score, bajar dor ba internet-er live tothyo jante chaile web_search call koro. " +
             "Kono bishoye gobhir research / report banate bolle deep_research call koro. " +
             "Nirdishto shomoye kono task/reminder set korte bolle schedule_task call koro. " +
@@ -121,12 +122,18 @@ class MainActivity : Activity() {
             "'প্লেট' / 'plate' -> 'PLAYit', 'চলো' -> 'Choo Lo', 'কে ছাড়িয়া' -> 'Kesariya'."
     }
 
-    private lateinit var chatView: TextView
+    private lateinit var rootLayout: LinearLayout
+    private lateinit var topBar: LinearLayout
+    private lateinit var bottomBar: LinearLayout
+    private lateinit var titleView: TextView
+    private lateinit var chatContainer: LinearLayout
     private lateinit var scroll: ScrollView
     private lateinit var input: EditText
     private lateinit var micBtn: Button
-    private lateinit var langBtn: Button
-    private val history = JSONArray()
+    private lateinit var statusLine: TextView
+
+    private var history = JSONArray()
+    private val uiMessages = ArrayList<ChatHistoryStore.UiMsg>()
 
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
@@ -149,34 +156,20 @@ class MainActivity : Activity() {
     @Volatile private var inForeground = false
     private var pcmDoneTask: Runnable? = null
 
-    private lateinit var wakeBtn: Button
-    private lateinit var screenPinBtn: Button
-    private lateinit var appPinBtn: Button
-    private lateinit var myVoiceBtn: Button
-    private lateinit var lockBtn: Button
-    private lateinit var voiceBtn: Button
-    private lateinit var thinkBtn: Button
-    private lateinit var projBtn: Button
-    private lateinit var styleBtn: Button
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         voiceName = getSharedPreferences("myai", MODE_PRIVATE).getString("voice", "Aoede") ?: "Aoede"
         if (voiceName !in VOICES) voiceName = "Aoede"
         buildUi()
+        restoreHistory()
+        applyTheme()
         tts = TextToSpeech(this) { status ->
             ttsReady = (status == TextToSpeech.SUCCESS)
             if (ttsReady) {
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
-
-                    override fun onDone(utteranceId: String?) {
-                        runOnUiThread { onSpeakFinished() }
-                    }
-
-                    override fun onError(utteranceId: String?) {
-                        runOnUiThread { onSpeakFinished() }
-                    }
+                    override fun onDone(utteranceId: String?) { runOnUiThread { onSpeakFinished() } }
+                    override fun onError(utteranceId: String?) { runOnUiThread { onSpeakFinished() } }
                 })
             }
         }
@@ -193,14 +186,7 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         inForeground = true
-        wakeBtn.text = wakeLabel()
-        screenPinBtn.text = screenPinLabel()
-        appPinBtn.text = appPinLabel()
-        myVoiceBtn.text = myVoiceLabel()
-        lockBtn.text = lockLabel()
-        thinkBtn.text = thinkLabel()
-        projBtn.text = projLabel()
-        styleBtn.text = styleLabel()
+        updateStatusLine()
         WakeService.instance?.pauseListening()
     }
 
@@ -209,6 +195,160 @@ class MainActivity : Activity() {
         inForeground = false
         stopListeningOnly()
         WakeService.instance?.resumeListening()
+    }
+
+    private fun updateStatusLine() {
+        val wake = if (WakeService.instance != null) "Nabo:ON" else "Nabo:OFF"
+        val think = if (thinkMode) " | Think:ON" else ""
+        val proj = ProjectStore.activeName(this)
+        val style = StyleStore.activeName(this)
+        statusLine.text = "$wake | $voiceName | $proj | $style$think"
+    }
+
+    private fun restoreHistory() {
+        history = ChatHistoryStore.loadApiHistory(this)
+        val saved = ChatHistoryStore.loadUi(this)
+        uiMessages.clear()
+        chatContainer.removeAllViews()
+        for (m in saved) {
+            uiMessages.add(m)
+            renderBubble(m.role, m.text)
+        }
+        scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
+    }
+
+    private fun addMessage(role: String, text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        uiMessages.add(ChatHistoryStore.UiMsg(role, clean))
+        ChatHistoryStore.saveUi(this, uiMessages)
+        renderBubble(role, clean)
+        scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
+    }
+
+    private fun renderBubble(role: String, text: String) {
+        val dark = ThemeStore.isDark(this)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, dp(4), 0, dp(4)) }
+            gravity = when (role) {
+                "user" -> Gravity.END
+                "ai" -> Gravity.START
+                else -> Gravity.CENTER_HORIZONTAL
+            }
+        }
+
+        val tv = TextView(this).apply {
+            this.text = text
+            textSize = if (role == "note") 12.5f else 15.5f
+            setTextIsSelectable(true)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            maxWidth = (resources.displayMetrics.widthPixels * 0.80f).toInt()
+        }
+
+        val bg = GradientDrawable().apply { cornerRadius = dp(14).toFloat() }
+        when (role) {
+            "user" -> {
+                bg.setColor(Color.parseColor("#1976D2"))
+                tv.setTextColor(Color.WHITE)
+            }
+            "ai" -> {
+                bg.setColor(if (dark) Color.parseColor("#24262B") else Color.WHITE)
+                tv.setTextColor(if (dark) Color.parseColor("#F1F3F4") else Color.parseColor("#111111"))
+            }
+            else -> {
+                bg.setColor(Color.TRANSPARENT)
+                tv.setTextColor(if (dark) Color.parseColor("#9AA0A6") else Color.parseColor("#5F6368"))
+            }
+        }
+        tv.background = bg
+        row.addView(tv)
+        chatContainer.addView(row)
+    }
+
+    private fun applyTheme() {
+        val dark = ThemeStore.isDark(this)
+        rootLayout.setBackgroundColor(if (dark) Color.parseColor("#121316") else Color.parseColor("#F1F3F6"))
+        topBar.setBackgroundColor(if (dark) Color.parseColor("#1B1D22") else Color.WHITE)
+        bottomBar.setBackgroundColor(if (dark) Color.parseColor("#1B1D22") else Color.WHITE)
+        titleView.setTextColor(if (dark) Color.WHITE else Color.parseColor("#111111"))
+        statusLine.setTextColor(if (dark) Color.parseColor("#9AA0A6") else Color.parseColor("#5F6368"))
+        input.setTextColor(if (dark) Color.WHITE else Color.BLACK)
+        input.setHintTextColor(if (dark) Color.parseColor("#888888") else Color.parseColor("#666666"))
+        val inBg = GradientDrawable().apply {
+            cornerRadius = dp(18).toFloat()
+            setColor(if (dark) Color.parseColor("#2A2D34") else Color.parseColor("#EAECEF"))
+        }
+        input.background = inBg
+
+        chatContainer.removeAllViews()
+        for (m in uiMessages) renderBubble(m.role, m.text)
+        scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
+    }
+
+    private fun onNewChat() {
+        stopSpeaking()
+        history = JSONArray()
+        uiMessages.clear()
+        ChatHistoryStore.clearAll(this)
+        chatContainer.removeAllViews()
+        addMessage("note", "Notun chat shuru hoyeche")
+    }
+
+    private fun openSettingsMenu() {
+        val dark = ThemeStore.isDark(this)
+        val items = arrayOf(
+            if (WakeService.instance != null) "Nabo Wake-Word: ON" else "Nabo Wake-Word: OFF",
+            if (SpeakerStore.isEnabled(this)) "MyVoice Lock: ON" else "MyVoice Lock: OFF",
+            if (dark) "Theme: Dark Mode (Switch Light)" else "Theme: Light Mode (Switch Dark)",
+            "Language: ${if (langTag == "bn-BD") "Bangla" else "English"}",
+            "Voice: $voiceName",
+            if (thinkMode) "Think Mode: ON" else "Think Mode: OFF",
+            "Project: ${ProjectStore.activeName(this)}",
+            "Writing Style: ${StyleStore.activeName(this)}",
+            "Open Canvas (Edit / PDF)",
+            "Open Last Artifact (Live Preview)",
+            if (UninstallLock.isLocked(this)) "Uninstall Lock: ON" else "Uninstall Lock: OFF",
+            "Screen Lock PIN (${if (PinStore.hasScreen(this)) "SET" else "NO"})",
+            "App Lock PIN (${if (PinStore.hasApp(this)) "SET" else "NO"})",
+            "Gemini API Key"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Nabo Settings & Tools")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> toggleWake()
+                    1 -> onMyVoice()
+                    2 -> {
+                        ThemeStore.toggle(this)
+                        applyTheme()
+                    }
+                    3 -> {
+                        langTag = if (langTag == "bn-BD") "en-US" else "bn-BD"
+                        updateStatusLine()
+                        addMessage("note", "Language: ${if (langTag == "bn-BD") "Bangla" else "English"}")
+                    }
+                    4 -> nextVoice()
+                    5 -> {
+                        thinkMode = !thinkMode
+                        updateStatusLine()
+                        addMessage("note", if (thinkMode) "Think Mode ON" else "Think Mode OFF")
+                    }
+                    6 -> onProjectSelect()
+                    7 -> onStyleSelect()
+                    8 -> onOpenCanvas()
+                    9 -> onOpenArtifact()
+                    10 -> onUninstallLock()
+                    11 -> askScreenPin()
+                    12 -> askAppPin()
+                    13 -> askKey()
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun onSpeakFinished() {
@@ -242,20 +382,6 @@ class MainActivity : Activity() {
         if (wakeMode) finishWake()
     }
 
-    private fun screenPinLabel() = if (PinStore.hasScreen(this)) "ScrPIN: SET" else "ScrPIN: NO"
-
-    private fun appPinLabel() = if (PinStore.hasApp(this)) "AppPIN: SET" else "AppPIN: NO"
-
-    private fun myVoiceLabel() = if (SpeakerStore.isEnabled(this)) "MyVoice: ON" else "MyVoice: OFF"
-
-    private fun lockLabel() = if (UninstallLock.isLocked(this)) "Lock: ON" else "Lock: OFF"
-
-    private fun thinkLabel() = if (thinkMode) "Think: ON" else "Think: OFF"
-
-    private fun projLabel() = "Proj: ${ProjectStore.activeName(this)}"
-
-    private fun styleLabel() = "Style: ${StyleStore.activeName(this)}"
-
     private fun onStyleSelect() {
         val names = StyleStore.PRESETS.keys.toMutableList()
         names.add("Custom Style...")
@@ -273,8 +399,8 @@ class MainActivity : Activity() {
                             val s = box.text.toString().trim()
                             if (s.isNotEmpty()) {
                                 StyleStore.setCustom(this, s)
-                                styleBtn.text = styleLabel()
-                                append("(Custom Style set kora hoyeche)\n\n")
+                                updateStatusLine()
+                                addMessage("note", "Custom Style set kora hoyeche")
                             }
                         }
                         .setNegativeButton("Cancel", null)
@@ -282,8 +408,8 @@ class MainActivity : Activity() {
                 } else {
                     val chosen = names[which]
                     StyleStore.setActive(this, chosen)
-                    styleBtn.text = styleLabel()
-                    append("(Style change hoyeche: $chosen)\n\n")
+                    updateStatusLine()
+                    addMessage("note", "Style: $chosen")
                 }
             }
             .setNegativeButton("Cancel", null)
@@ -292,11 +418,11 @@ class MainActivity : Activity() {
 
     private fun onOpenArtifact() {
         if (ArtifactHelper.lastHtml.isBlank()) {
-            append("(Ekhono kono Artifact toiri hoyni. Bolo: 'Amar jonno ekta calculator HTML banao')\n\n")
+            addMessage("note", "Ekhono kono Artifact toiri hoyni. Bolo: 'Amar jonno ekta calculator HTML banao'")
             return
         }
         ArtifactHelper.showPreview(this, ArtifactHelper.lastTitle, ArtifactHelper.lastHtml) { msg ->
-            append("(Artifact: $msg)\n\n")
+            addMessage("note", "Artifact: $msg")
         }
     }
 
@@ -314,8 +440,8 @@ class MainActivity : Activity() {
                     else -> {
                         val chosen = names[which]
                         ProjectStore.setActive(this, chosen)
-                        projBtn.text = projLabel()
-                        append("(Project mode change hoyeche: $chosen)\n\n")
+                        updateStatusLine()
+                        addMessage("note", "Project: $chosen")
                     }
                 }
             }
@@ -336,7 +462,7 @@ class MainActivity : Activity() {
             .setView(box)
             .setPositiveButton("Save") { _, _ ->
                 ProjectKnowledgeStore.save(this, active, box.text.toString())
-                append("($active project-er knowledge save hoyeche)\n\n")
+                addMessage("note", "$active project-er knowledge save hoyeche")
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -360,8 +486,8 @@ class MainActivity : Activity() {
                 val inst = instBox.text.toString().trim()
                 if (n.isNotEmpty() && inst.isNotEmpty()) {
                     ProjectStore.addCustom(this, n, inst)
-                    projBtn.text = projLabel()
-                    append("(Notun project '$n' save ar active kora hoyeche)\n\n")
+                    updateStatusLine()
+                    addMessage("note", "Notun project '$n' save ar active kora hoyeche")
                 }
             }
             .setNegativeButton("Cancel", null)
@@ -383,7 +509,7 @@ class MainActivity : Activity() {
                 if (txt.isNotEmpty()) {
                     CanvasHelper.update(CanvasHelper.lastTitle, txt)
                     val path = FileGenHelper.createFile(this, CanvasHelper.lastTitle, txt, "pdf")
-                    append("(Canvas PDF save hoyeche: $path)\n\n")
+                    addMessage("note", "Canvas PDF save hoyeche: $path")
                 }
             }
             .setNeutralButton("Copy") { _, _ ->
@@ -391,7 +517,7 @@ class MainActivity : Activity() {
                 if (txt.isNotEmpty()) {
                     CanvasHelper.update(CanvasHelper.lastTitle, txt)
                     AppHelper.copyToClipboard(this, txt)
-                    append("(Canvas lekha copy kora hoyeche)\n\n")
+                    addMessage("note", "Canvas lekha copy kora hoyeche")
                 }
             }
             .setNegativeButton("Close", null)
@@ -411,10 +537,9 @@ class MainActivity : Activity() {
                 .setPositiveButton("OFF koro") { _, _ ->
                     if (UninstallLock.checkPass(this, box.text.toString().trim())) {
                         UninstallLock.setLocked(this, false)
-                        lockBtn.text = lockLabel()
-                        append("(Uninstall Lock OFF kora hoyeche)\n\n")
+                        addMessage("note", "Uninstall Lock OFF kora hoyeche")
                     } else {
-                        append("(Password vul hoyeche!)\n\n")
+                        addMessage("note", "Password vul hoyeche!")
                     }
                 }
                 .setNegativeButton("Cancel", null)
@@ -422,16 +547,15 @@ class MainActivity : Activity() {
         } else {
             AlertDialog.Builder(this)
                 .setTitle("Uninstall Lock")
-                .setMessage("Notun password set koro (Accessibility ON thakle password chara app delete kora jabe na):")
+                .setMessage("Notun password set koro:")
                 .setView(box)
                 .setPositiveButton("ON koro") { _, _ ->
                     val p = box.text.toString().trim()
                     if (p.length >= 4) {
                         UninstallLock.setPass(this, p)
-                        lockBtn.text = lockLabel()
-                        append("(Uninstall Lock ON hoyeche! Password mone rekho)\n\n")
+                        addMessage("note", "Uninstall Lock ON hoyeche!")
                     } else {
-                        append("(Password kompokkhe 4 okkhorer hote hobe)\n\n")
+                        addMessage("note", "Password kompokkhe 4 okkhorer hote hobe")
                     }
                 }
                 .setNegativeButton("Cancel", null)
@@ -442,10 +566,9 @@ class MainActivity : Activity() {
     private fun onCamera() {
         stopSpeaking()
         try {
-            val i = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
-            startActivityForResult(i, 101)
+            startActivityForResult(Intent(MediaStore.ACTION_IMAGE_CAPTURE), 101)
         } catch (e: Exception) {
-            append("(Camera khola jayni: ${e.message})\n\n")
+            addMessage("note", "Camera khola jayni: ${e.message}")
         }
     }
 
@@ -459,7 +582,7 @@ class MainActivity : Activity() {
             }
             startActivityForResult(i, 102)
         } catch (e: Exception) {
-            append("(File picker khola jayni: ${e.message})\n\n")
+            addMessage("note", "File picker khola jayni: ${e.message}")
         }
     }
 
@@ -485,9 +608,7 @@ class MainActivity : Activity() {
             try {
                 val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
                     ?: throw Exception("File pora jayni")
-                if (bytes.size > 12 * 1024 * 1024) {
-                    throw Exception("File 12MB er beshi boro")
-                }
+                if (bytes.size > 12 * 1024 * 1024) throw Exception("File 12MB er beshi boro")
                 val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
                 val tag = when {
                     mime.startsWith("image/") -> "[Gallery Chhobi]"
@@ -496,7 +617,7 @@ class MainActivity : Activity() {
                 }
                 runOnUiThread { sendInlineMedia(b64, mime, tag) }
             } catch (e: Exception) {
-                runOnUiThread { append("(File error: ${e.message})\n\n") }
+                runOnUiThread { addMessage("note", "File error: ${e.message}") }
             }
         }
     }
@@ -515,7 +636,7 @@ class MainActivity : Activity() {
             }
         }
         input.setText("")
-        append("Tumi: $tag $prompt\n\n")
+        addMessage("user", "$tag $prompt")
         speakReply = true
 
         thread {
@@ -531,14 +652,8 @@ class MainActivity : Activity() {
 
                 val parts = JSONArray()
                     .put(JSONObject().put("text", prompt))
-                    .put(
-                        JSONObject().put(
-                            "inline_data",
-                            JSONObject().put("mime_type", mime).put("data", b64)
-                        )
-                    )
-                val body = JSONObject()
-                    .put("contents", JSONArray().put(JSONObject().put("parts", parts)))
+                    .put(JSONObject().put("inline_data", JSONObject().put("mime_type", mime).put("data", b64)))
+                val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", parts)))
                 conn.outputStream.use { it.write(body.toString().toByteArray()) }
 
                 val code = conn.responseCode
@@ -548,13 +663,13 @@ class MainActivity : Activity() {
                 val reply = parseReply(resp)
                 CanvasHelper.update("File_Analysis", reply.text)
                 runOnUiThread {
-                    append("AI: ${reply.text}\n\n")
+                    addMessage("ai", reply.text)
                     speak(reply.text)
                 }
             } catch (e: Exception) {
                 runOnUiThread {
                     stopSpeaking()
-                    append("Network/Error: ${e.message}\n\n")
+                    addMessage("note", "Network/Error: ${e.message}")
                 }
             }
         }
@@ -581,18 +696,13 @@ class MainActivity : Activity() {
         }
         if (SpeakerStore.has(this)) {
             val isOn = SpeakerStore.isEnabled(this)
-            val msg = if (isOn) {
-                "Tomar voice save kora ache ar ekhon ON ache (shudhu tomar voice-ei Nabo jagbe)."
-            } else {
-                "Tomar voice save kora ache, kintu ekhon OFF ache (je keu Nabo bollei jagbe)."
-            }
+            val msg = if (isOn) "MyVoice ON ache (shudhu tomar voice-ei Nabo jagbe)." else "MyVoice OFF ache."
             AlertDialog.Builder(this)
                 .setTitle("My Voice")
                 .setMessage(msg)
                 .setPositiveButton(if (isOn) "OFF koro" else "ON koro") { _, _ ->
                     SpeakerStore.setEnabled(this, !isOn)
-                    myVoiceBtn.text = myVoiceLabel()
-                    append(if (!isOn) "(MyVoice ON kora hoyeche)\n\n" else "(MyVoice OFF kora hoyeche)\n\n")
+                    addMessage("note", if (!isOn) "MyVoice ON" else "MyVoice OFF")
                 }
                 .setNeutralButton("Abar Record") { _, _ -> startVoiceEnroll() }
                 .setNegativeButton("Cancel", null)
@@ -600,10 +710,7 @@ class MainActivity : Activity() {
         } else {
             AlertDialog.Builder(this)
                 .setTitle("My Voice")
-                .setMessage(
-                    "Record chaple 4 second shomoy pabe. Tokhon normal golar awaje bolbe: " +
-                        "'Nabo, amar kotha shuno'."
-                )
+                .setMessage("Record chaple 4 second shomoy pabe. Bolo: 'Nabo, amar kotha shuno'.")
                 .setPositiveButton("Record") { _, _ -> startVoiceEnroll() }
                 .setNegativeButton("Cancel", null)
                 .show()
@@ -612,82 +719,53 @@ class MainActivity : Activity() {
 
     private fun startVoiceEnroll() {
         stopSpeaking()
-        myVoiceBtn.isEnabled = false
-        append("(Voice record shuru hocche...)\n")
+        addMessage("note", "Voice record shuru hocche...")
         VoiceEnroller.enroll(
             this,
-            onStatus = { msg -> runOnUiThread { append("($msg)\n") } },
-            onDone = { _, msg ->
-                runOnUiThread {
-                    myVoiceBtn.isEnabled = true
-                    myVoiceBtn.text = myVoiceLabel()
-                    append("($msg)\n\n")
-                }
-            }
+            onStatus = { msg -> runOnUiThread { addMessage("note", msg) } },
+            onDone = { _, msg -> runOnUiThread { addMessage("note", msg) } }
         )
     }
 
     private fun askScreenPin() {
         val box = EditText(this).apply {
-            hint = "Phone-er Screen Lock PIN (shudhu number)"
+            hint = "Screen Lock PIN (shudhu number)"
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
         }
         AlertDialog.Builder(this)
             .setTitle("Screen Lock PIN")
-            .setMessage("Phone lock thaka obosthay schedule kora WhatsApp wish pathate ei PIN lagbe.")
             .setView(box)
             .setPositiveButton("Save") { _, _ ->
                 val p = box.text.toString().trim()
                 if (p.length in 4..16 && p.all { it.isDigit() }) {
-                    try {
-                        PinStore.saveScreen(this, p)
-                    } catch (e: Exception) {
-                        append("(Screen PIN save hoyni: ${e.message})\n\n")
-                    }
-                    screenPinBtn.text = screenPinLabel()
-                } else {
-                    append("(PIN shudhu 4 theke 16 ta number hote hobe)\n\n")
-                }
+                    try { PinStore.saveScreen(this, p); addMessage("note", "Screen PIN saved") }
+                    catch (e: Exception) { addMessage("note", "Screen PIN error: ${e.message}") }
+                } else addMessage("note", "PIN 4-16 ta number hote hobe")
             }
-            .setNeutralButton("Mushe dao") { _, _ ->
-                PinStore.clearScreen(this)
-                screenPinBtn.text = screenPinLabel()
-            }
+            .setNeutralButton("Mushe dao") { _, _ -> PinStore.clearScreen(this); addMessage("note", "Screen PIN cleared") }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
     private fun askAppPin() {
         val box = EditText(this).apply {
-            hint = "App Lock-er PIN (shudhu number)"
+            hint = "App Lock PIN (shudhu number)"
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
         }
         AlertDialog.Builder(this)
             .setTitle("App Lock PIN")
-            .setMessage("Nabo diye kono locked app kholte bolle ei PIN diye auto unlock hobe.")
             .setView(box)
             .setPositiveButton("Save") { _, _ ->
                 val p = box.text.toString().trim()
                 if (p.length in 4..16 && p.all { it.isDigit() }) {
-                    try {
-                        PinStore.saveApp(this, p)
-                    } catch (e: Exception) {
-                        append("(App PIN save hoyni: ${e.message})\n\n")
-                    }
-                    appPinBtn.text = appPinLabel()
-                } else {
-                    append("(PIN shudhu 4 theke 16 ta number hote hobe)\n\n")
-                }
+                    try { PinStore.saveApp(this, p); addMessage("note", "App PIN saved") }
+                    catch (e: Exception) { addMessage("note", "App PIN error: ${e.message}") }
+                } else addMessage("note", "PIN 4-16 ta number hote hobe")
             }
-            .setNeutralButton("Mushe dao") { _, _ ->
-                PinStore.clearApp(this)
-                appPinBtn.text = appPinLabel()
-            }
+            .setNeutralButton("Mushe dao") { _, _ -> PinStore.clearApp(this); addMessage("note", "App PIN cleared") }
             .setNegativeButton("Cancel", null)
             .show()
     }
-
-    private fun wakeLabel() = if (WakeService.instance != null) "Nabo: ON" else "Nabo: OFF"
 
     private fun toggleWake() {
         val prefs = getSharedPreferences("myai", MODE_PRIVATE)
@@ -702,7 +780,7 @@ class MainActivity : Activity() {
             startForegroundService(Intent(this, WakeService::class.java))
             prefs.edit().putBoolean("wake_on", true).apply()
         }
-        handler.postDelayed({ wakeBtn.text = wakeLabel() }, 700)
+        handler.postDelayed({ updateStatusLine() }, 700)
     }
 
     private fun handleWakeIntent(i: Intent?) {
@@ -718,10 +796,7 @@ class MainActivity : Activity() {
         )
         handler.removeCallbacksAndMessages(null)
         handler.postDelayed({
-            try {
-                ToneGenerator(AudioManager.STREAM_MUSIC, 80).startTone(ToneGenerator.TONE_PROP_ACK, 150)
-            } catch (e: Exception) {
-            }
+            try { ToneGenerator(AudioManager.STREAM_MUSIC, 80).startTone(ToneGenerator.TONE_PROP_ACK, 150) } catch (e: Exception) {}
         }, 200)
         handler.postDelayed({
             speakReply = true
@@ -756,142 +831,81 @@ class MainActivity : Activity() {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
-    private fun langName() = if (langTag == "bn-BD") "Bangla" else "English"
-
     private fun buildUi() {
         val match = ViewGroup.LayoutParams.MATCH_PARENT
         val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
 
-        val root = LinearLayout(this).apply {
+        rootLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(24), dp(12), dp(12))
         }
 
-        val top = LinearLayout(this).apply {
+        topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(22), dp(8), dp(8))
         }
-        val title = TextView(this).apply {
-            text = "MyAI"
-            textSize = 22f
+        val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        titleView = TextView(this).apply {
+            text = "নাবো (MyAI)"
+            textSize = 20f
         }
-        top.addView(title, LinearLayout.LayoutParams(0, wrap, 1f))
-        langBtn = Button(this).apply {
-            text = langName()
-            setOnClickListener {
-                langTag = if (langTag == "bn-BD") "en-US" else "bn-BD"
-                text = langName()
-            }
-        }
-        top.addView(langBtn)
-        voiceBtn = Button(this).apply {
-            text = voiceName
-            setOnClickListener { nextVoice() }
-        }
-        top.addView(voiceBtn)
-        val keyBtn = Button(this).apply {
-            text = "Key"
-            setOnClickListener { askKey() }
-        }
-        top.addView(keyBtn)
-        root.addView(top)
+        statusLine = TextView(this).apply { textSize = 11f }
+        titleCol.addView(titleView)
+        titleCol.addView(statusLine)
+        topBar.addView(titleCol, LinearLayout.LayoutParams(0, wrap, 1f))
 
-        wakeBtn = Button(this).apply {
-            text = wakeLabel()
-            setOnClickListener { toggleWake() }
+        val newBtn = Button(this).apply {
+            text = "New"
+            setOnClickListener { onNewChat() }
         }
-        myVoiceBtn = Button(this).apply {
-            text = myVoiceLabel()
-            setOnClickListener { onMyVoice() }
-        }
-        lockBtn = Button(this).apply {
-            text = lockLabel()
-            setOnClickListener { onUninstallLock() }
-        }
-        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row2.addView(wakeBtn)
-        row2.addView(myVoiceBtn)
-        row2.addView(lockBtn)
-        root.addView(row2)
+        topBar.addView(newBtn)
 
-        screenPinBtn = Button(this).apply {
-            text = screenPinLabel()
-            setOnClickListener { askScreenPin() }
+        val menuBtn = Button(this).apply {
+            text = "⚙"
+            setOnClickListener { openSettingsMenu() }
         }
-        appPinBtn = Button(this).apply {
-            text = appPinLabel()
-            setOnClickListener { askAppPin() }
-        }
-        thinkBtn = Button(this).apply {
-            text = thinkLabel()
-            setOnClickListener {
-                thinkMode = !thinkMode
-                text = thinkLabel()
-            }
-        }
-        projBtn = Button(this).apply {
-            text = projLabel()
-            setOnClickListener { onProjectSelect() }
-        }
-        styleBtn = Button(this).apply {
-            text = styleLabel()
-            setOnClickListener { onStyleSelect() }
-        }
-        val canvasBtn = Button(this).apply {
-            text = "Canvas"
-            setOnClickListener { onOpenCanvas() }
-        }
-        val artifactBtn = Button(this).apply {
-            text = "Artifact"
-            setOnClickListener { onOpenArtifact() }
-        }
-        val row3Inner = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row3Inner.addView(screenPinBtn)
-        row3Inner.addView(appPinBtn)
-        row3Inner.addView(thinkBtn)
-        row3Inner.addView(projBtn)
-        row3Inner.addView(styleBtn)
-        row3Inner.addView(canvasBtn)
-        row3Inner.addView(artifactBtn)
-        val row3Scroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(row3Inner)
-        }
-        root.addView(row3Scroll)
+        topBar.addView(menuBtn)
+        rootLayout.addView(topBar)
 
-        scroll = ScrollView(this)
-        chatView = TextView(this).apply {
-            textSize = 16f
-            setTextIsSelectable(true)
-            setPadding(0, dp(8), 0, dp(8))
+        scroll = ScrollView(this).apply {
+            setPadding(dp(10), dp(6), dp(10), dp(6))
         }
-        scroll.addView(chatView)
-        root.addView(scroll, LinearLayout.LayoutParams(match, 0, 1f))
+        chatContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        scroll.addView(chatContainer)
+        rootLayout.addView(scroll, LinearLayout.LayoutParams(match, 0, 1f))
 
-        val bottom = LinearLayout(this).apply {
+        bottomBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(6), dp(8), dp(8))
         }
-        input = EditText(this).apply {
-            hint = "Likho..."
-            maxLines = 4
-        }
-        bottom.addView(input, LinearLayout.LayoutParams(0, wrap, 1f))
         val fileBtn = Button(this).apply {
-            text = "File"
+            text = "+"
             setOnClickListener { onPickFile() }
         }
-        bottom.addView(fileBtn)
+        bottomBar.addView(fileBtn, LinearLayout.LayoutParams(dp(44), wrap))
+
         val camBtn = Button(this).apply {
             text = "Cam"
             setOnClickListener { onCamera() }
         }
-        bottom.addView(camBtn)
+        bottomBar.addView(camBtn, LinearLayout.LayoutParams(dp(58), wrap))
+
+        input = EditText(this).apply {
+            hint = "Likho..."
+            maxLines = 4
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+        bottomBar.addView(input, LinearLayout.LayoutParams(0, wrap, 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
+
         micBtn = Button(this).apply {
             text = "Mic"
             setOnClickListener { onMic() }
         }
-        bottom.addView(micBtn)
+        bottomBar.addView(micBtn, LinearLayout.LayoutParams(dp(58), wrap))
+
         val sendBtn = Button(this).apply {
             text = "Go"
             setOnClickListener {
@@ -899,10 +913,10 @@ class MainActivity : Activity() {
                 sendMessage()
             }
         }
-        bottom.addView(sendBtn)
-        root.addView(bottom)
+        bottomBar.addView(sendBtn, LinearLayout.LayoutParams(dp(54), wrap))
+        rootLayout.addView(bottomBar)
 
-        setContentView(root)
+        setContentView(rootLayout)
     }
 
     private fun getKey(): String =
@@ -924,15 +938,10 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun append(s: String) {
-        chatView.append(s)
-        scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
-    }
-
     private fun onMic() {
         if (continuousMode || listening) {
             stopContinuous()
-            append("(Mic bondho kora hoyeche)\n\n")
+            addMessage("note", "Mic bondho kora hoyeche")
             return
         }
         stopSpeaking()
@@ -950,52 +959,20 @@ class MainActivity : Activity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 5) {
-            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                append("(Call permission peyechi, ekhon abar bolo)\n\n")
-            } else {
-                append("(Call permission na dile direct call hobe na)\n\n")
-            }
-            return
-        }
-        if (requestCode == 4) {
-            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                onMyVoice()
-            } else {
-                append("(Mic permission na dile voice save kora jabe na)\n\n")
-            }
-            return
-        }
-        if (requestCode == 3) {
-            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                toggleWake()
-            } else {
-                append("(Mic permission na dile Nabo shunte parbe na)\n\n")
-            }
-            return
-        }
-        if (requestCode == 2) {
-            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                append("(Contacts permission peyechi, ekhon abar bolo)\n\n")
-            } else {
-                append("(Contacts permission na dile naam khuje pabo na)\n\n")
-            }
-            return
-        }
-        if (requestCode == 1 && grantResults.isNotEmpty() &&
-            grantResults[0] == PackageManager.PERMISSION_GRANTED
-        ) {
-            continuousMode = true
-            startListening()
-        } else {
-            append("(Mic permission na dile shunte parbo na)\n\n")
+        val ok = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+        when (requestCode) {
+            5 -> addMessage("note", if (ok) "Call permission peyechi, abar bolo" else "Call permission dewa hoyni")
+            4 -> if (ok) onMyVoice() else addMessage("note", "Mic permission na dile voice save hobe na")
+            3 -> if (ok) toggleWake() else addMessage("note", "Mic permission na dile Nabo shunte parbe na")
+            2 -> addMessage("note", if (ok) "Contacts permission peyechi, abar bolo" else "Contacts permission dewa hoyni")
+            1 -> if (ok) { continuousMode = true; startListening() } else addMessage("note", "Mic permission dewa hoyni")
         }
     }
 
     private fun startListening() {
         if (!inForeground) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            append("(Ei phone-e voice recognition nai. Google app update kore dekho)\n\n")
+            addMessage("note", "Ei phone-e voice recognition nai")
             continuousMode = false
             return
         }
@@ -1003,17 +980,11 @@ class MainActivity : Activity() {
         val r = SpeechRecognizer.createSpeechRecognizer(this)
         recognizer = r
         r.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {
-                listening = true
-                micBtn.text = "Stop"
-            }
-
+            override fun onReadyForSpeech(params: Bundle?) { listening = true; micBtn.text = "Stop" }
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {
-                listening = false
-            }
+            override fun onEndOfSpeech() { listening = false }
 
             override fun onError(error: Int) {
                 listening = false
@@ -1024,9 +995,7 @@ class MainActivity : Activity() {
                         else -> 800L
                     }
                     handler.postDelayed({
-                        if (continuousMode && inForeground && !busy && !listening) {
-                            startListening()
-                        }
+                        if (continuousMode && inForeground && !busy && !listening) startListening()
                     }, delay)
                 } else {
                     micBtn.text = "Mic"
@@ -1035,18 +1004,14 @@ class MainActivity : Activity() {
 
             override fun onResults(results: Bundle?) {
                 listening = false
-                val text = results
-                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    ?.firstOrNull()
+                val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
                 if (!text.isNullOrBlank()) {
                     speakReply = true
                     input.setText(text)
                     sendMessage()
                 } else if (continuousMode && inForeground && !busy) {
                     handler.postDelayed({
-                        if (continuousMode && inForeground && !busy && !listening) {
-                            startListening()
-                        }
+                        if (continuousMode && inForeground && !busy && !listening) startListening()
                     }, 350)
                 } else {
                     micBtn.text = "Mic"
@@ -1073,8 +1038,8 @@ class MainActivity : Activity() {
     private fun nextVoice() {
         val i = VOICES.indexOf(voiceName)
         voiceName = VOICES[(i + 1) % VOICES.size]
-        voiceBtn.text = voiceName
         getSharedPreferences("myai", MODE_PRIVATE).edit().putString("voice", voiceName).apply()
+        updateStatusLine()
         val sample = if (langTag == "bn-BD") {
             "আমি নাবো, তোমার ব্যক্তিগত এআই সহকারী। I can speak both Bangla and English."
         } else {
@@ -1088,22 +1053,16 @@ class MainActivity : Activity() {
         pcmDoneTask?.let { handler.removeCallbacks(it) }
         pcmDoneTask = null
         tts?.stop()
-        track?.let {
-            try { it.stop() } catch (e: Exception) {}
-            it.release()
-        }
+        track?.let { try { it.stop() } catch (e: Exception) {}; it.release() }
         track = null
-        mp?.let {
-            try { it.stop() } catch (e: Exception) {}
-            it.release()
-        }
+        mp?.let { try { it.stop() } catch (e: Exception) {}; it.release() }
         mp = null
     }
 
     private fun speak(text: String) {
         stopSpeaking()
         val toRead = if (text.contains("```") || text.length > 450) {
-            "উত্তরটা স্ক্রিনে লিখে দিয়েছি, দেখে নাও। ক্যানভাস থেকে এডিট বা পিডিএফ সেভ করতে পারবে।"
+            "উত্তরটা স্ক্রিনে লিখে দিয়েছি, দেখে নাও।"
         } else {
             text
         }
@@ -1114,13 +1073,10 @@ class MainActivity : Activity() {
             if (useGemini) {
                 val pcm = try { geminiSpeech(key, toRead) } catch (e: Exception) { null }
                 if (pcm != null) {
-                    runOnUiThread {
-                        if (myId == speakId) playPcm(pcm)
-                    }
+                    runOnUiThread { if (myId == speakId) playPcm(pcm) }
                     return@thread
                 }
             }
-
             val mp3 = try { googleOnlineTts(toRead) } catch (e: Exception) { null }
             runOnUiThread {
                 if (myId != speakId) return@runOnUiThread
@@ -1157,10 +1113,7 @@ class MainActivity : Activity() {
             )
             player.setDataSource(file.absolutePath)
             player.setOnCompletionListener { onSpeakFinished() }
-            player.setOnErrorListener { _, _, _ ->
-                onSpeakFinished()
-                true
-            }
+            player.setOnErrorListener { _, _, _ -> onSpeakFinished(); true }
             player.prepare()
             mp = player
             player.start()
@@ -1183,12 +1136,7 @@ class MainActivity : Activity() {
             "Use natural human intonation, gentle emotion, and clear pronunciation for both Bangla and English words. " +
             "Do not sound robotic. Say only the following text: $text"
         val body = JSONObject()
-            .put(
-                "contents",
-                JSONArray().put(
-                    JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))
-                )
-            )
+            .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
             .put(
                 "generationConfig",
                 JSONObject()
@@ -1197,17 +1145,12 @@ class MainActivity : Activity() {
                         "speechConfig",
                         JSONObject().put(
                             "voiceConfig",
-                            JSONObject().put(
-                                "prebuiltVoiceConfig",
-                                JSONObject().put("voiceName", voiceName)
-                            )
+                            JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", voiceName))
                         )
                     )
             )
         conn.outputStream.use { it.write(body.toString().toByteArray()) }
-
-        val code = conn.responseCode
-        if (code !in 200..299) return null
+        if (conn.responseCode !in 200..299) return null
         val resp = conn.inputStream.bufferedReader().use { it.readText() }
         val data = JSONObject(resp)
             .optJSONArray("candidates")?.optJSONObject(0)
@@ -1221,9 +1164,7 @@ class MainActivity : Activity() {
 
     private fun playPcm(pcm: ByteArray) {
         val rate = 24000
-        val minBuf = AudioTrack.getMinBufferSize(
-            rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT
-        )
+        val minBuf = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val t = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -1250,21 +1191,11 @@ class MainActivity : Activity() {
     }
 
     private fun speakSystem(text: String) {
-        val t = tts ?: run {
-            onSpeakFinished()
-            return
-        }
-        if (!ttsReady || text.isEmpty()) {
-            onSpeakFinished()
-            return
-        }
-        val hasBangla = text.any { it in '\u0980'..'\u09FF' }
-        val tag = if (hasBangla) "bn-BD" else "en-US"
+        val t = tts ?: run { onSpeakFinished(); return }
+        if (!ttsReady || text.isEmpty()) { onSpeakFinished(); return }
+        val tag = if (text.any { it in '\u0980'..'\u09FF' }) "bn-BD" else "en-US"
         val res = t.setLanguage(Locale.forLanguageTag(tag))
         if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-            append(
-                "(Ei phone-e voice nai. Settings > text-to-speech e Google engine-e voice namao)\n\n"
-            )
             onSpeakFinished()
             return
         }
@@ -1272,15 +1203,11 @@ class MainActivity : Activity() {
     }
 
     private fun message(role: String, text: String): JSONObject =
-        JSONObject().put("role", role)
-            .put("parts", JSONArray().put(JSONObject().put("text", text)))
+        JSONObject().put("role", role).put("parts", JSONArray().put(JSONObject().put("text", text)))
 
     private fun removeFromHistory(msg: JSONObject) {
         for (i in history.length() - 1 downTo 0) {
-            if (history.get(i) === msg) {
-                history.remove(i)
-                return
-            }
+            if (history.get(i) === msg) { history.remove(i); return }
         }
     }
 
@@ -1292,7 +1219,8 @@ class MainActivity : Activity() {
         val stopWords = listOf("বন্ধ করো", "চুপ করো", "ঘুমাও", "থামো", "bondho koro", "chup koro", "ghumao", "stop listening", "bye")
         if (continuousMode && stopWords.any { lower == it || lower.startsWith(it) }) {
             input.setText("")
-            append("Tumi: $text\nAI: ঠিক আছে, আবার ডাকলে আসবো।\n\n")
+            addMessage("user", text)
+            addMessage("ai", "ঠিক আছে, আবার ডাকলে আসবো।")
             continuousMode = false
             speak("ঠিক আছে, আবার ডাকলে আসবো।")
             return
@@ -1301,49 +1229,40 @@ class MainActivity : Activity() {
         val findKeywords = listOf("কোথায়", "কোথায়", "কই", "kothai", "kothay", "koi", "where are you")
         if (findKeywords.any { lower.contains(it) }) {
             input.setText("")
-            append("Tumi: $text\n\n")
+            addMessage("user", text)
             val replyText = "আমি এখানে আছি! আমি এখানে আছি!"
-            append("AI: $replyText\n\n")
+            addMessage("ai", replyText)
             try {
                 val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                am.setStreamVolume(
-                    AudioManager.STREAM_MUSIC,
-                    am.getStreamMaxVolume(AudioManager.STREAM_MUSIC),
-                    0
-                )
-            } catch (e: Exception) {
-            }
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC), 0)
+            } catch (e: Exception) {}
             speak(replyText)
             return
         }
 
         val key = getKey()
-        if (key.isEmpty()) {
-            askKey()
-            return
-        }
-        if (busy) {
-            append("(Ager uttor ashche, ektu opekkha koro)\n\n")
-            return
-        }
+        if (key.isEmpty()) { askKey(); return }
+        if (busy) { addMessage("note", "Ager uttor ashche, ektu opekkha koro"); return }
         busy = true
         val shouldSpeak = speakReply
         input.setText("")
-        append("Tumi: $text\n\n")
+        addMessage("user", text)
         val userMsg = message("user", text)
         history.put(userMsg)
 
         thread {
             try {
                 val reply = callGemini(key)
-                history.put(message("model", reply.text))
+                if (reply.text.isNotEmpty()) {
+                    history.put(message("model", reply.text))
+                }
+                ChatHistoryStore.saveApiHistory(this, history)
                 if (reply.text.length > 150) {
                     CanvasHelper.update("Nabo_Note", reply.text)
                 }
                 runOnUiThread {
-                    if (reply.text.isNotEmpty()) append("AI: ${reply.text}\n")
-                    if (reply.note.isNotEmpty()) append("(${reply.note})\n")
-                    append("\n")
+                    if (reply.text.isNotEmpty()) addMessage("ai", reply.text)
+                    if (reply.note.isNotEmpty()) addMessage("note", reply.note)
                     if (shouldSpeak && !reply.silent && reply.text.isNotEmpty()) {
                         speak(reply.text)
                     } else {
@@ -1354,7 +1273,7 @@ class MainActivity : Activity() {
                 removeFromHistory(userMsg)
                 runOnUiThread {
                     stopSpeaking()
-                    append("Network/Error: ${e.message}\n\n")
+                    addMessage("note", "Network/Error: ${e.message}")
                     if (continuousMode && inForeground) {
                         handler.postDelayed({
                             if (continuousMode && inForeground && !busy && !listening) startListening()
@@ -1379,11 +1298,8 @@ class MainActivity : Activity() {
 
                 lastError = "HTTP $code ($model): " + resp.take(150)
                 if (code == -1) {
-                    if (attempt == 1) {
-                        Thread.sleep(1500)
-                        continue
-                    }
-                    throw Exception("Internet-er shomossha, abar try koro (" + resp.take(80) + ")")
+                    if (attempt == 1) { Thread.sleep(1500); continue }
+                    throw Exception("Internet-er shomossha, abar try koro")
                 }
                 if (code == 404) break
                 if (code !in listOf(429, 500, 503, 504)) throw Exception(lastError)
@@ -1394,11 +1310,7 @@ class MainActivity : Activity() {
     }
 
     private fun request(key: String, model: String): Pair<Int, String> =
-        try {
-            requestRaw(key, model)
-        } catch (e: java.io.IOException) {
-            Pair(-1, e.message ?: "internet shomossha")
-        }
+        try { requestRaw(key, model) } catch (e: java.io.IOException) { Pair(-1, e.message ?: "internet shomossha") }
 
     private fun requestRaw(key: String, model: String): Pair<Int, String> {
         val url = URL("[https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent](https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent)")
@@ -1411,10 +1323,7 @@ class MainActivity : Activity() {
         conn.doOutput = true
 
         val body = JSONObject()
-            .put(
-                "system_instruction",
-                JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemText())))
-            )
+            .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemText()))))
             .put("tools", tools())
             .put("contents", history)
         conn.outputStream.use { it.write(body.toString().toByteArray()) }
@@ -1446,7 +1355,8 @@ class MainActivity : Activity() {
                 if (fnName in listOf(
                         "open_app", "search_in_app", "play_song",
                         "type_text", "make_call", "toggle_torch", "set_volume",
-                        "add_calendar_event", "compose_email", "maps_navigate", "open_drive"
+                        "add_calendar_event", "compose_email", "maps_navigate", "open_drive",
+                        "send_whatsapp_now", "send_sms_now"
                     ) && r.second.isNotEmpty()
                 ) {
                     silent = true
@@ -1474,21 +1384,13 @@ class MainActivity : Activity() {
             "set_alarm" -> {
                 val h = a.optInt("hour", -1)
                 val m = a.optInt("minute", 0)
-                if (h !in 0..23 || m !in 0..59) {
-                    Pair("সময় বুঝতে পারিনি, আবার বলো।", "")
-                } else {
-                    val t = Alarms.setAt(this, h, m, label)
-                    Pair(reply, "Alarm: " + Alarms.format(t))
-                }
+                if (h !in 0..23 || m !in 0..59) Pair("সময় বুঝতে পারিনি, আবার বলো।", "")
+                else Pair(reply, "Alarm: " + Alarms.format(Alarms.setAt(this, h, m, label)))
             }
             "set_alarm_in" -> {
                 val min = a.optInt("minutes", -1)
-                if (min < 1) {
-                    Pair("কত মিনিট পর, বুঝতে পারিনি।", "")
-                } else {
-                    val t = Alarms.setIn(this, min, label)
-                    Pair(reply, "Alarm: " + Alarms.format(t))
-                }
+                if (min < 1) Pair("কত মিনিট পর, বুঝতে পারিনি।", "")
+                else Pair(reply, "Alarm: " + Alarms.format(Alarms.setIn(this, min, label)))
             }
             "schedule_task" -> {
                 val task = a.optString("task", "Task").ifBlank { "Task" }
@@ -1505,83 +1407,95 @@ class MainActivity : Activity() {
             }
             "list_alarms" -> Pair(reply, Alarms.describe(this))
             "stop_alarm" -> {
-                if (RingService.running) {
-                    Alarms.stopRinging(this)
-                    Pair(reply, "")
-                } else {
+                if (RingService.running) { Alarms.stopRinging(this); Pair(reply, "") }
+                else {
                     val t = Alarms.cancelNext(this)
-                    if (t != null) {
-                        Pair(reply, "Porer alarm mushe geche: " + Alarms.format(t))
-                    } else {
-                        Pair("কোনো অ্যালার্ম বাজছে না, আর সেট করা অ্যালার্মও নেই।", "")
+                    if (t != null) Pair(reply, "Porer alarm mushe geche: " + Alarms.format(t))
+                    else Pair("কোনো অ্যালার্ম বাজছে না।", "")
+                }
+            }
+            "cancel_all_alarms" -> Pair(reply, "${Alarms.cancelAll(this)} ta alarm mushe geche")
+            "schedule_whatsapp" -> scheduleWish(a, reply)
+            "send_whatsapp_now" -> {
+                val cName = a.optString("name", "").trim()
+                val cAlt = a.optString("name_alt", "").trim()
+                val msg = a.optString("message", "").trim()
+                if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+                    runOnUiThread { requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 2) }
+                    Pair("কন্টাক্টস পারমিশন দাও, তারপর আবার বলো।", "")
+                } else {
+                    val m = WaContacts.find(this, listOf(cName, cAlt)).match
+                    if (m == null) Pair("কন্টাক্টে $cName খুঁজে পাইনি।", "")
+                    else {
+                        val ok = InstantMsgHelper.sendWhatsAppNow(this, m.name, m.number, msg)
+                        if (ok) {
+                            wakeMode = false; continuousMode = false
+                            Pair("", "WhatsApp -> ${m.name}: $msg")
+                        } else Pair("হোয়াটসঅ্যাপ খোলা যায়নি।", "")
                     }
                 }
             }
-            "cancel_all_alarms" -> {
-                val n = Alarms.cancelAll(this)
-                Pair(reply, "$n ta alarm mushe geche")
+            "send_sms_now" -> {
+                val cName = a.optString("name", "").trim()
+                val cAlt = a.optString("name_alt", "").trim()
+                val msg = a.optString("message", "").trim()
+                if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+                    runOnUiThread { requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 2) }
+                    Pair("কন্টাক্টস পারমিশন দাও, তারপর আবার বলো।", "")
+                } else {
+                    val m = WaContacts.find(this, listOf(cName, cAlt)).match
+                    if (m == null) Pair("কন্টাক্টে $cName খুঁজে পাইনি।", "")
+                    else {
+                        val ok = InstantMsgHelper.sendSmsNow(this, m.number, msg)
+                        if (ok) {
+                            wakeMode = false; continuousMode = false
+                            Pair("", "SMS -> ${m.name}: $msg")
+                        } else Pair("এসএমএস অ্যাপ খোলা যায়নি।", "")
+                    }
+                }
             }
-            "schedule_whatsapp" -> scheduleWish(a, reply)
             "list_wishes" -> Pair(reply, Wishes.describe(this))
-            "cancel_wishes" -> {
-                val n = Wishes.cancelAll(this)
-                Pair(reply, "$n ta wish mushe geche")
-            }
+            "cancel_wishes" -> Pair(reply, "${Wishes.cancelAll(this)} ta wish mushe geche")
             "open_app" -> {
                 val appName = a.optString("app_name", "")
                 val alt = a.optString("app_name_alt", "")
                 val opened = AppHelper.openApp(this, listOf(appName, alt))
-                if (opened != null) {
-                    wakeMode = false
-                    continuousMode = false
-                    Pair("", "Opened: ${opened.label}")
-                } else {
-                    Pair("ফোনে $appName অ্যাপটা খুঁজে পাইনি।", "")
-                }
+                if (opened != null) { wakeMode = false; continuousMode = false; Pair("", "Opened: ${opened.label}") }
+                else Pair("ফোনে $appName অ্যাপটা খুঁজে পাইনি।", "")
             }
             "search_in_app" -> {
                 val appName = a.optString("app_name", "")
                 val alt = a.optString("app_name_alt", "")
                 val query = a.optString("query", "").trim()
-                if (query.isEmpty()) {
-                    Pair("কী সার্চ করতে হবে বুঝতে পারিনি।", "")
-                } else {
+                if (query.isEmpty()) Pair("কী সার্চ করতে হবে বুঝতে পারিনি।", "")
+                else {
                     val note = AppHelper.searchInApp(this, listOf(appName, alt), query)
-                    if (note.isNotEmpty()) {
-                        wakeMode = false
-                        continuousMode = false
-                        Pair("", note)
-                    } else {
-                        Pair("ফোনে $appName অ্যাপটা খুঁজে পাইনি।", "")
-                    }
+                    if (note.isNotEmpty()) { wakeMode = false; continuousMode = false; Pair("", note) }
+                    else Pair("ফোনে $appName অ্যাপটা খুঁজে পাইনি।", "")
                 }
             }
             "play_song" -> {
                 val appName = a.optString("app_name", "")
                 val alt = a.optString("app_name_alt", "")
                 val song = a.optString("song", "").trim()
-                if (song.isEmpty()) {
-                    Pair("কোন গান চালাতে হবে বুঝতে পারিনি।", "")
-                } else {
+                if (song.isEmpty()) Pair("কোন গান চালাতে হবে বুঝতে পারিনি।", "")
+                else {
                     val note = AppHelper.playSong(this, listOf(appName, alt), song)
-                    wakeMode = false
-                    continuousMode = false
+                    wakeMode = false; continuousMode = false
                     Pair("", note)
                 }
             }
             "type_text" -> {
                 val txt = a.optString("text", "").trim()
-                if (txt.isEmpty()) {
-                    Pair("কী লিখতে হবে বুঝতে পারিনি।", "")
-                } else {
+                if (txt.isEmpty()) Pair("কী লিখতে হবে বুঝতে পারিনি।", "")
+                else {
                     AppHelper.copyToClipboard(this, txt)
                     if (!isAccessibilityOn()) {
                         runOnUiThread { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                         Pair("লেখাটা কপি করেছি, তবে অটো লিখতে অ্যাক্সেসিবিলিটি চালু করো।", "Copied: $txt")
                     } else {
                         AutoTask.armType(txt)
-                        wakeMode = false
-                        continuousMode = false
+                        wakeMode = false; continuousMode = false
                         runOnUiThread { handler.postDelayed({ moveTaskToBack(true) }, 400) }
                         Pair("", "Typing: $txt")
                     }
@@ -1594,24 +1508,20 @@ class MainActivity : Activity() {
                     runOnUiThread { requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 2) }
                     Pair("কন্টাক্টস পারমিশন দাও, তারপর আবার বলো।", "")
                 } else {
-                    val found = WaContacts.find(this, listOf(cName, cAlt))
-                    val m = found.match
-                    if (m == null) {
-                        Pair("কন্টাক্টে $cName খুঁজে পাইনি।", "")
-                    } else {
+                    val m = WaContacts.find(this, listOf(cName, cAlt)).match
+                    if (m == null) Pair("কন্টাক্টে $cName খুঁজে পাইনি।", "")
+                    else {
                         val direct = checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
                         if (!direct) runOnUiThread { requestPermissions(arrayOf(Manifest.permission.CALL_PHONE), 5) }
                         PhoneControl.callNumber(this, m.number, direct)
-                        wakeMode = false
-                        continuousMode = false
+                        wakeMode = false; continuousMode = false
                         Pair("", "Calling: ${m.name}")
                     }
                 }
             }
             "toggle_torch" -> {
                 val on = a.optBoolean("on", true)
-                val ok = PhoneControl.setTorch(this, on)
-                if (ok) Pair("", if (on) "Torch ON" else "Torch OFF")
+                if (PhoneControl.setTorch(this, on)) Pair("", if (on) "Torch ON" else "Torch OFF")
                 else Pair("টর্চ চালু করা যায়নি।", "")
             }
             "set_volume" -> {
@@ -1619,14 +1529,16 @@ class MainActivity : Activity() {
                 PhoneControl.changeVolume(this, act)
                 Pair("", "Volume: $act")
             }
+            "get_battery" -> Pair(DeviceStatusHelper.getBatteryInfo(this), "Battery checked")
+            "set_ringer_mode" -> {
+                val mode = a.optString("mode", "normal")
+                Pair(DeviceStatusHelper.setRingerMode(this, mode), "Ringer: $mode")
+            }
+            "morning_briefing" -> Pair(MorningBriefingHelper.build(this), "Morning Briefing")
             "save_memory" -> {
                 val fact = a.optString("fact", "").trim()
-                if (fact.isNotEmpty()) {
-                    MemoryStore.add(this, fact)
-                    Pair(reply, "Saved: $fact")
-                } else {
-                    Pair("কী মনে রাখতে হবে বুঝতে পারিনি।", "")
-                }
+                if (fact.isNotEmpty()) { MemoryStore.add(this, fact); Pair(reply, "Saved: $fact") }
+                else Pair("কী মনে রাখতে হবে বুঝতে পারিনি।", "")
             }
             "get_weather" -> {
                 val city = a.optString("city", "Bhairab")
@@ -1646,9 +1558,8 @@ class MainActivity : Activity() {
             }
             "web_search" -> {
                 val q = a.optString("query", "").trim()
-                if (q.isEmpty()) {
-                    Pair("কী খুঁজতে হবে বুঝতে পারিনি।", "")
-                } else {
+                if (q.isEmpty()) Pair("কী খুঁজতে হবে বুঝতে পারিনি।", "")
+                else {
                     val ans = LiveSearchHelper.search(getKey(), q)
                     if (ans.isNotEmpty()) Pair(ans, "Google Search: $q")
                     else Pair("ইন্টারনেট থেকে এই তথ্যটা এখন পাওয়া যায়নি।", "")
@@ -1656,55 +1567,45 @@ class MainActivity : Activity() {
             }
             "deep_research" -> {
                 val topic = a.optString("topic", "").trim()
-                if (topic.isEmpty()) {
-                    Pair("কোন বিষয়ে রিসার্চ করতে হবে বলো।", "")
-                } else {
+                if (topic.isEmpty()) Pair("কোন বিষয়ে রিসার্চ করতে হবে বলো।", "")
+                else {
                     val report = DeepResearchHelper.research(getKey(), topic)
                     if (report.isNotEmpty()) {
                         CanvasHelper.update("Research_$topic", report)
                         Pair(report, "Deep Research done (Canvas-e edit/PDF save kora jabe)")
-                    } else {
-                        Pair("এই বিষয়ে এখন রিসার্চ করা যায়নি।", "")
-                    }
+                    } else Pair("এই বিষয়ে এখন রিসার্চ করা যায়নি।", "")
                 }
             }
             "create_artifact" -> {
                 val title = a.optString("title", "Nabo_App")
                 val html = a.optString("html", "").trim()
-                if (html.isEmpty()) {
-                    Pair("আর্টিফ্যাক্ট তৈরি করা যায়নি।", "")
-                } else {
+                if (html.isEmpty()) Pair("আর্টিফ্যাক্ট তৈরি করা যায়নি।", "")
+                else {
                     ArtifactHelper.update(title, html)
                     CanvasHelper.update(title, html)
                     runOnUiThread {
-                        ArtifactHelper.showPreview(this, title, html) { msg ->
-                            append("(Artifact: $msg)\n\n")
-                        }
+                        ArtifactHelper.showPreview(this, title, html) { msg -> addMessage("note", "Artifact: $msg") }
                     }
                     Pair("লাইভ প্রিভিউ খুলে দিয়েছি, দেখে নাও।", "Artifact ready: $title")
                 }
             }
             "generate_image" -> {
                 val p = a.optString("prompt", "").trim()
-                if (p.isEmpty()) {
-                    Pair("কীসের ছবি বানাতে হবে বলো।", "")
-                } else {
+                if (p.isEmpty()) Pair("কীসের ছবি বানাতে হবে বলো।", "")
+                else {
                     val res = ImageGenHelper.generate(this, getKey(), p)
                     if (res != null) {
                         runOnUiThread { showGeneratedImage(res.bitmap, res.savedName) }
                         Pair("ছবিটা বানিয়ে গ্যালারিতে সেভ করে দিয়েছি।", "Image saved: ${res.savedName}")
-                    } else {
-                        Pair("এখন ছবি তৈরি করা যায়নি, একটু পর আবার চেষ্টা করো।", "")
-                    }
+                    } else Pair("এখন ছবি তৈরি করা যায়নি।", "")
                 }
             }
             "create_file" -> {
                 val title = a.optString("title", "Nabo_Document")
                 val content = a.optString("content", "").trim()
                 val format = a.optString("format", "pdf")
-                if (content.isEmpty()) {
-                    Pair("ফাইলে কী লিখতে হবে বুঝতে পারিনি।", "")
-                } else {
+                if (content.isEmpty()) Pair("ফাইলে কী লিখতে হবে বুঝতে পারিনি।", "")
+                else {
                     CanvasHelper.update(title, content)
                     val path = FileGenHelper.createFile(this, title, content, format)
                     Pair("ফাইলটা বানিয়ে সেভ করে দিয়েছি।", "File saved: $path")
@@ -1712,40 +1613,28 @@ class MainActivity : Activity() {
             }
             "add_calendar_event" -> {
                 val title = a.optString("title", "Event").ifBlank { "Event" }
-                val h = a.optInt("hour", 10)
-                val m = a.optInt("minute", 0)
-                val days = a.optInt("days_from_now", 0)
-                GoogleAppsHelper.addCalendarEvent(this, title, h, m, days)
-                wakeMode = false
-                continuousMode = false
+                GoogleAppsHelper.addCalendarEvent(this, title, a.optInt("hour", 10), a.optInt("minute", 0), a.optInt("days_from_now", 0))
+                wakeMode = false; continuousMode = false
                 Pair("", "Calendar: $title")
             }
             "compose_email" -> {
-                val to = a.optString("to", "")
-                val subject = a.optString("subject", "")
-                val body = a.optString("body", "")
-                GoogleAppsHelper.composeEmail(this, to, subject, body)
-                wakeMode = false
-                continuousMode = false
+                GoogleAppsHelper.composeEmail(this, a.optString("to", ""), a.optString("subject", ""), a.optString("body", ""))
+                wakeMode = false; continuousMode = false
                 Pair("", "Gmail compose opened")
             }
             "maps_navigate" -> {
                 val place = a.optString("place", "").trim()
-                val nav = a.optBoolean("navigate", true)
-                if (place.isEmpty()) {
-                    Pair("কোন জায়গার রাস্তা দেখাবো?", "")
-                } else {
-                    GoogleAppsHelper.openMaps(this, place, nav)
-                    wakeMode = false
-                    continuousMode = false
+                if (place.isEmpty()) Pair("কোন জায়গার রাস্তা দেখাবো?", "")
+                else {
+                    GoogleAppsHelper.openMaps(this, place, a.optBoolean("navigate", true))
+                    wakeMode = false; continuousMode = false
                     Pair("", "Maps: $place")
                 }
             }
             "open_drive" -> {
                 val q = a.optString("query", "").trim()
                 DriveHelper.openDrive(this, q)
-                wakeMode = false
-                continuousMode = false
+                wakeMode = false; continuousMode = false
                 Pair("", if (q.isEmpty()) "Google Drive opened" else "Drive search: $q")
             }
             else -> Pair(reply, "")
@@ -1753,9 +1642,7 @@ class MainActivity : Activity() {
     }
 
     private fun isAccessibilityOn(): Boolean {
-        val s = Settings.Secure.getString(
-            contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
+        val s = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
         return s.contains("$packageName/") && s.contains("WaSendService")
     }
 
@@ -1783,13 +1670,10 @@ class MainActivity : Activity() {
             return Pair("নাম, সময় বা মেসেজ বুঝতে পারিনি, আবার বলো।", "")
         }
         val found = WaContacts.find(this, listOf(name, a.optString("name_alt", "")))
-        val match = found.match
-        if (match == null) {
-            return if (found.ambiguous.isNotEmpty()) {
-                Pair("একাধিক কন্টাক্ট মিলে গেছে: " + found.ambiguous.joinToString(", ") + "। পুরো নাম বলো।", "")
-            } else {
-                Pair("কন্টাক্টে $name খুঁজে পাইনি। নামটা কীভাবে লেখা আছে?", "")
-            }
+        val match = found.match ?: return if (found.ambiguous.isNotEmpty()) {
+            Pair("একাধিক কন্টাক্ট মিলে গেছে: " + found.ambiguous.joinToString(", "), "")
+        } else {
+            Pair("কন্টাক্টে $name খুঁজে পাইনি।", "")
         }
 
         val t = Wishes.add(this, h, m, match.name, match.number, msg)
@@ -1798,7 +1682,7 @@ class MainActivity : Activity() {
         notes.add("Message: $msg")
         if (!isAccessibilityOn()) {
             runOnUiThread { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-            notes.add("Accessibility-te MyAI chalu koro, na hole Send chapbe na")
+            notes.add("Accessibility-te MyAI chalu koro")
             return Pair("$reply তবে আগে অ্যাক্সেসিবিলিটি চালু করতে হবে।", notes.joinToString("\n"))
         }
         return Pair(reply, notes.joinToString("\n"))
@@ -1808,284 +1692,57 @@ class MainActivity : Activity() {
         JSONObject()
             .put("name", name)
             .put("description", desc)
-            .put(
-                "parameters",
-                JSONObject()
-                    .put("type", "OBJECT")
-                    .put("properties", props)
-                    .put("required", JSONArray(required))
-            )
+            .put("parameters", JSONObject().put("type", "OBJECT").put("properties", props).put("required", JSONArray(required)))
 
     private fun tools(): JSONArray {
-        val reply = JSONObject().put("type", "STRING").put(
-            "description",
-            "User-er bhashay (Bangla-y khanti Bangla okkhore, English-e natural English) ek-duo line-er confirmation. " +
-                "Jore pora hobe, tai emoji ba star dio na."
-        )
-        val label = JSONObject().put("type", "STRING")
-            .put("description", "Alarm-er naam. Na thakle Alarm")
-        val hour = JSONObject().put("type", "INTEGER")
-            .put("description", "24-hour format-e ghonta, 0 theke 23")
-        val minute = JSONObject().put("type", "INTEGER")
-            .put("description", "Minute, 0 theke 59")
-        val minutes = JSONObject().put("type", "INTEGER")
-            .put("description", "Ekhon theke koto minute por")
+        val reply = JSONObject().put("type", "STRING").put("description", "Short Bangla/English confirmation without emoji or stars.")
+        val label = JSONObject().put("type", "STRING").put("description", "Alarm name")
+        val hour = JSONObject().put("type", "INTEGER").put("description", "24-hour format hour 0-23")
+        val minute = JSONObject().put("type", "INTEGER").put("description", "Minute 0-59")
+        val minutes = JSONObject().put("type", "INTEGER").put("description", "Minutes from now")
+        val nameP = JSONObject().put("type", "STRING").put("description", "Contact name")
+        val nameAlt = JSONObject().put("type", "STRING").put("description", "Alternate script spelling")
+        val msgP = JSONObject().put("type", "STRING").put("description", "Full message text")
+        val appP = JSONObject().put("type", "STRING").put("description", "App name")
+        val appAltP = JSONObject().put("type", "STRING").put("description", "English app name")
+        val queryP = JSONObject().put("type", "STRING").put("description", "Search query")
+        val songP = JSONObject().put("type", "STRING").put("description", "Exact song name requested by user")
+        val textP = JSONObject().put("type", "STRING").put("description", "Text to type")
 
         val decls = JSONArray()
-            .put(
-                fn(
-                    "set_alarm", "Nirdishto shomoye alarm set kore",
-                    JSONObject().put("hour", hour).put("minute", minute)
-                        .put("label", label).put("reply", reply),
-                    listOf("hour", "minute", "reply")
-                )
-            )
-            .put(
-                fn(
-                    "set_alarm_in", "Ekhon theke kichu minute por alarm ba timer set kore",
-                    JSONObject().put("minutes", minutes).put("label", label).put("reply", reply),
-                    listOf("minutes", "reply")
-                )
-            )
-            .put(
-                fn(
-                    "schedule_task", "Nirdishto shomoye kono kaj ba task reminder schedule kore",
-                    JSONObject()
-                        .put("task", JSONObject().put("type", "STRING").put("description", "Task description"))
-                        .put("hour", hour)
-                        .put("minute", minute)
-                        .put("in_minutes", minutes)
-                        .put("reply", reply),
-                    listOf("task", "reply")
-                )
-            )
-            .put(
-                fn(
-                    "list_alarms", "Set kora alarm o scheduled task-er talika dekhay",
-                    JSONObject().put("reply", reply), listOf("reply")
-                )
-            )
-            .put(
-                fn(
-                    "stop_alarm", "Ekhon bajte thaka alarm bondho kore. Alarm na bajle porer (shobcheye kachher) alarm-ta mushe dey",
-                    JSONObject().put("reply", reply), listOf("reply")
-                )
-            )
-            .put(
-                fn(
-                    "cancel_all_alarms", "Shob set kora alarm mushe dey",
-                    JSONObject().put("reply", reply), listOf("reply")
-                )
-            )
-
-        val nameP = JSONObject().put("type", "STRING")
-            .put("description", "Contact-er naam, user jevabe bolechhe")
-        val nameAlt = JSONObject().put("type", "STRING")
-            .put("description", "Oi naam-er onno lipi-te banan (Bangla hole English, English hole Bangla)")
-        val msgP = JSONObject().put("type", "STRING")
-            .put("description", "WhatsApp-e pathanor puro message, tumi likhbe")
-        decls.put(
-            fn(
-                "schedule_whatsapp",
-                "Kono contact-ke WhatsApp-e nirdishto shomoye message pathanor schedule kore",
-                JSONObject().put("name", nameP).put("name_alt", nameAlt)
-                    .put("hour", hour).put("minute", minute)
-                    .put("in_minutes", minutes)
-                    .put("message", msgP).put("reply", reply),
-                listOf("name", "message", "reply")
-            )
-        )
-        decls.put(
-            fn(
-                "list_wishes", "Schedule kora WhatsApp message-er talika dekhay",
-                JSONObject().put("reply", reply), listOf("reply")
-            )
-        )
-        decls.put(
-            fn(
-                "cancel_wishes", "Schedule kora shob WhatsApp message mushe dey",
-                JSONObject().put("reply", reply), listOf("reply")
-            )
-        )
-
-        val appP = JSONObject().put("type", "STRING")
-            .put("description", "App-er naam, jemon YouTube, Daraz, Facebook")
-        val appAltP = JSONObject().put("type", "STRING")
-            .put("description", "App-er English naam (jodi user Bangla-y bole)")
-        val queryP = JSONObject().put("type", "STRING")
-            .put("description", "Ja search korte hobe")
-        val songP = JSONObject().put("type", "STRING")
-            .put("description", "User jei gaan-er exact naam boleche (ager kono gaan nijer theke dibe na)")
-        val textP = JSONObject().put("type", "STRING")
-            .put("description", "Jei lekha-ta screen-er box-e type korte hobe")
-
-        decls.put(
-            fn(
-                "open_app", "Phone-er je kono app khole",
-                JSONObject().put("app_name", appP).put("app_name_alt", appAltP).put("reply", reply),
-                listOf("app_name", "reply")
-            )
-        )
-        decls.put(
-            fn(
-                "search_in_app", "Kono app-e (jemon YouTube, Google, Daraz) kichu search kore",
-                JSONObject().put("app_name", appP).put("app_name_alt", appAltP)
-                    .put("query", queryP).put("reply", reply),
-                listOf("query", "reply")
-            )
-        )
-        decls.put(
-            fn(
-                "play_song", "YouTube ba onno app-e user-er bola exact gaan ba video play kore",
-                JSONObject().put("app_name", appP).put("app_name_alt", appAltP)
-                    .put("song", songP).put("reply", reply),
-                listOf("song", "reply")
-            )
-        )
-        decls.put(
-            fn(
-                "type_text", "Ager app-er text box-e kono kichu auto likhe dey",
-                JSONObject().put("text", textP).put("reply", reply),
-                listOf("text", "reply")
-            )
-        )
-        decls.put(
-            fn(
-                "make_call", "Kono contact-ke phone call dey",
-                JSONObject().put("name", nameP).put("name_alt", nameAlt).put("reply", reply),
-                listOf("name", "reply")
-            )
-        )
-        decls.put(
-            fn(
-                "toggle_torch", "Phone-er flashlight/torch ON ba OFF kore",
-                JSONObject().put("on", JSONObject().put("type", "BOOLEAN")).put("reply", reply),
-                listOf("on", "reply")
-            )
-        )
-        decls.put(
-            fn(
-                "set_volume", "Phone-er volume baray, komay, max ba mute kore",
-                JSONObject().put(
-                    "action",
-                    JSONObject().put("type", "STRING").put("description", "up, down, max, or mute")
-                ).put("reply", reply),
-                listOf("action", "reply")
-            )
-        )
-        decls.put(
-            fn(
-                "save_memory", "User-er kono kotha ba tothyo mone rakhar jonno save kore",
-                JSONObject().put("fact", JSONObject().put("type", "STRING")).put("reply", reply),
-                listOf("fact", "reply")
-            )
-        )
-        decls.put(
-            fn(
-                "get_weather", "Kono shohore ajker abohawa (weather) jane",
-                JSONObject().put(
-                    "city",
-                    JSONObject().put("type", "STRING").put("description", "City name in English, default Bhairab")
-                ).put("reply", reply),
-                listOf("reply")
-            )
-        )
-        decls.put(
-            fn(
-                "read_notifications", "Phone-e asha shesh message ba notification pore shonay",
-                JSONObject().put("reply", reply),
-                listOf("reply")
-            )
-        )
-        decls.put(
-            fn(
-                "web_search", "Internet theke live khobor, dam, score ba notun tothyo Google search kore jane",
-                JSONObject().put("query", queryP).put("reply", reply),
-                listOf("query", "reply")
-            )
-        )
-        decls.put(
-            fn(
-                "deep_research", "Kono bishoye internet theke gobhir research kore complete report banay",
-                JSONObject()
-                    .put("topic", JSONObject().put("type", "STRING").put("description", "Research topic"))
-                    .put("reply", reply),
-                listOf("topic", "reply")
-            )
-        )
-        decls.put(
-            fn(
-                "create_artifact", "Interactive HTML/CSS/JS app, website, calculator ba diagram toiri kore live preview dekhay",
-                JSONObject()
-                    .put("title", JSONObject().put("type", "STRING").put("description", "Artifact title"))
-                    .put("html", JSONObject().put("type", "STRING").put("description", "Complete self-contained HTML/CSS/JS code"))
-                    .put("reply", reply),
-                listOf("title", "html", "reply")
-            )
-        )
-        decls.put(
-            fn(
-                "generate_image", "User-er bornona moto notun chhobi, logo ba art toiri kore",
-                JSONObject().put(
-                    "prompt",
-                    JSONObject().put("type", "STRING").put("description", "Detailed image description in English")
-                ).put("reply", reply),
-                listOf("prompt", "reply")
-            )
-        )
-        decls.put(
-            fn(
-                "create_file", "PDF ba TXT file toiri kore Downloads/Nabo folder-e save kore",
-                JSONObject()
-                    .put("title", JSONObject().put("type", "STRING").put("description", "File title"))
-                    .put("content", JSONObject().put("type", "STRING").put("description", "Full text content of the file"))
-                    .put("format", JSONObject().put("type", "STRING").put("description", "pdf or txt"))
-                    .put("reply", reply),
-                listOf("title", "content", "format", "reply")
-            )
-        )
-        decls.put(
-            fn(
-                "add_calendar_event", "Google Calendar-e notun event/meeting add kore",
-                JSONObject()
-                    .put("title", JSONObject().put("type", "STRING"))
-                    .put("hour", hour)
-                    .put("minute", minute)
-                    .put("days_from_now", JSONObject().put("type", "INTEGER").put("description", "0 for today, 1 for tomorrow"))
-                    .put("reply", reply),
-                listOf("title", "reply")
-            )
-        )
-        decls.put(
-            fn(
-                "compose_email", "Gmail-e notun email likhe pathanor jonno ready kore",
-                JSONObject()
-                    .put("to", JSONObject().put("type", "STRING").put("description", "Recipient email if given, else empty"))
-                    .put("subject", JSONObject().put("type", "STRING"))
-                    .put("body", JSONObject().put("type", "STRING"))
-                    .put("reply", reply),
-                listOf("subject", "body", "reply")
-            )
-        )
-        decls.put(
-            fn(
-                "maps_navigate", "Google Maps-e kono jayga khuje dey ba jawar rasta dekhay",
-                JSONObject()
-                    .put("place", JSONObject().put("type", "STRING"))
-                    .put("navigate", JSONObject().put("type", "BOOLEAN").put("description", "true for directions, false to view place"))
-                    .put("reply", reply),
-                listOf("place", "reply")
-            )
-        )
-        decls.put(
-            fn(
-                "open_drive", "Google Drive khole ba Drive-e kono file search kore",
-                JSONObject()
-                    .put("query", JSONObject().put("type", "STRING").put("description", "File name to search, or empty to open Drive"))
-                    .put("reply", reply),
-                listOf("reply")
-            )
-        )
+            .put(fn("set_alarm", "Set alarm at specific time", JSONObject().put("hour", hour).put("minute", minute).put("label", label).put("reply", reply), listOf("hour", "minute", "reply")))
+            .put(fn("set_alarm_in", "Set alarm/timer in X minutes", JSONObject().put("minutes", minutes).put("label", label).put("reply", reply), listOf("minutes", "reply")))
+            .put(fn("schedule_task", "Schedule task reminder", JSONObject().put("task", JSONObject().put("type", "STRING")).put("hour", hour).put("minute", minute).put("in_minutes", minutes).put("reply", reply), listOf("task", "reply")))
+            .put(fn("list_alarms", "List alarms and tasks", JSONObject().put("reply", reply), listOf("reply")))
+            .put(fn("stop_alarm", "Stop ringing or cancel next alarm", JSONObject().put("reply", reply), listOf("reply")))
+            .put(fn("cancel_all_alarms", "Cancel all alarms", JSONObject().put("reply", reply), listOf("reply")))
+            .put(fn("schedule_whatsapp", "Schedule WhatsApp message", JSONObject().put("name", nameP).put("name_alt", nameAlt).put("hour", hour).put("minute", minute).put("in_minutes", minutes).put("message", msgP).put("reply", reply), listOf("name", "message", "reply")))
+            .put(fn("send_whatsapp_now", "Send WhatsApp message immediately", JSONObject().put("name", nameP).put("name_alt", nameAlt).put("message", msgP).put("reply", reply), listOf("name", "message", "reply")))
+            .put(fn("send_sms_now", "Send SMS message immediately", JSONObject().put("name", nameP).put("name_alt", nameAlt).put("message", msgP).put("reply", reply), listOf("name", "message", "reply")))
+            .put(fn("list_wishes", "List scheduled WhatsApp messages", JSONObject().put("reply", reply), listOf("reply")))
+            .put(fn("cancel_wishes", "Cancel scheduled WhatsApp messages", JSONObject().put("reply", reply), listOf("reply")))
+            .put(fn("open_app", "Open any app", JSONObject().put("app_name", appP).put("app_name_alt", appAltP).put("reply", reply), listOf("app_name", "reply")))
+            .put(fn("search_in_app", "Search in an app", JSONObject().put("app_name", appP).put("app_name_alt", appAltP).put("query", queryP).put("reply", reply), listOf("query", "reply")))
+            .put(fn("play_song", "Play exact song in YouTube/Vanced/PLAYit", JSONObject().put("app_name", appP).put("app_name_alt", appAltP).put("song", songP).put("reply", reply), listOf("song", "reply")))
+            .put(fn("type_text", "Type text into active input box", JSONObject().put("text", textP).put("reply", reply), listOf("text", "reply")))
+            .put(fn("make_call", "Call a contact", JSONObject().put("name", nameP).put("name_alt", nameAlt).put("reply", reply), listOf("name", "reply")))
+            .put(fn("toggle_torch", "Turn flashlight ON or OFF", JSONObject().put("on", JSONObject().put("type", "BOOLEAN")).put("reply", reply), listOf("on", "reply")))
+            .put(fn("set_volume", "Change volume", JSONObject().put("action", JSONObject().put("type", "STRING")).put("reply", reply), listOf("action", "reply")))
+            .put(fn("get_battery", "Check phone battery percentage and charging status", JSONObject().put("reply", reply), listOf("reply")))
+            .put(fn("set_ringer_mode", "Set phone to silent, vibrate, or normal ring mode", JSONObject().put("mode", JSONObject().put("type", "STRING").put("description", "silent, vibrate, or normal")).put("reply", reply), listOf("mode", "reply")))
+            .put(fn("morning_briefing", "Give morning briefing with date, weather, alarms, and notifications", JSONObject().put("reply", reply), listOf("reply")))
+            .put(fn("save_memory", "Save a fact to memory", JSONObject().put("fact", JSONObject().put("type", "STRING")).put("reply", reply), listOf("fact", "reply")))
+            .put(fn("get_weather", "Get weather for a city", JSONObject().put("city", JSONObject().put("type", "STRING")).put("reply", reply), listOf("reply")))
+            .put(fn("read_notifications", "Read recent notifications", JSONObject().put("reply", reply), listOf("reply")))
+            .put(fn("web_search", "Search live web info on Google", JSONObject().put("query", queryP).put("reply", reply), listOf("query", "reply")))
+            .put(fn("deep_research", "Do deep web research and create a report", JSONObject().put("topic", JSONObject().put("type", "STRING")).put("reply", reply), listOf("topic", "reply")))
+            .put(fn("create_artifact", "Create interactive HTML/CSS/JS live preview", JSONObject().put("title", JSONObject().put("type", "STRING")).put("html", JSONObject().put("type", "STRING")).put("reply", reply), listOf("title", "html", "reply")))
+            .put(fn("generate_image", "Generate an image and save to gallery", JSONObject().put("prompt", JSONObject().put("type", "STRING")).put("reply", reply), listOf("prompt", "reply")))
+            .put(fn("create_file", "Create PDF or TXT file", JSONObject().put("title", JSONObject().put("type", "STRING")).put("content", JSONObject().put("type", "STRING")).put("format", JSONObject().put("type", "STRING")).put("reply", reply), listOf("title", "content", "format", "reply")))
+            .put(fn("add_calendar_event", "Add Google Calendar event", JSONObject().put("title", JSONObject().put("type", "STRING")).put("hour", hour).put("minute", minute).put("days_from_now", JSONObject().put("type", "INTEGER")).put("reply", reply), listOf("title", "reply")))
+            .put(fn("compose_email", "Compose Gmail email", JSONObject().put("to", JSONObject().put("type", "STRING")).put("subject", JSONObject().put("type", "STRING")).put("body", JSONObject().put("type", "STRING")).put("reply", reply), listOf("subject", "body", "reply")))
+            .put(fn("maps_navigate", "Open Google Maps or directions", JSONObject().put("place", JSONObject().put("type", "STRING")).put("navigate", JSONObject().put("type", "BOOLEAN")).put("reply", reply), listOf("place", "reply")))
+            .put(fn("open_drive", "Open or search Google Drive", JSONObject().put("query", JSONObject().put("type", "STRING")).put("reply", reply), listOf("reply")))
 
         return JSONArray().put(JSONObject().put("functionDeclarations", decls))
     }
