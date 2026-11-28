@@ -32,6 +32,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -57,6 +58,12 @@ class MainActivity : Activity() {
         "gemini-3.1-flash-lite"
     )
 
+    private val THINK_MODELS = listOf(
+        "gemini-2.5-flash",
+        "gemini-3.8-flash",
+        "gemini-3.5-flash-lite"
+    )
+
     private val SYSTEM = "তুমি নাবো, ওয়াকিনের ব্যক্তিগত এআই সহকারী। তোমার নাম নাবো। " +
         "সাধারণ কথায় উত্তর খুব ছোট (১-২ লাইন), মিষ্টি আর সহজ রাখো। তবে ইউজার যদি কোনো ইমেইল, গল্প, চিঠি, অনুবাদ, রিপোর্ট বা প্রোগ্রামিং কোড লিখতে বলে, তাহলে সম্পূর্ণ ও সুন্দরভাবে লিখে দাও। " +
         "সাধারণ কথার উত্তর জোরে পড়া হবে, তাই সেখানে স্টার (*) বা ইমোজি ব্যবহার করবে না। " +
@@ -73,7 +80,13 @@ class MainActivity : Activity() {
         }
         val mem = MemoryStore.allText(this)
         val memRule = if (mem.isNotEmpty()) " User-er mone rakha tothyo: $mem." else ""
-        return SYSTEM + langRule + memRule +
+        val projInst = ProjectStore.activeInstruction(this)
+        val projRule = if (projInst.isNotEmpty()) " Active Project Mode (${ProjectStore.activeName(this)}): $projInst." else ""
+        val thinkRule = if (thinkMode) {
+            " THINKING MODE IS ON: Think carefully step-by-step for math, logic, analysis, or coding before giving a thorough, accurate answer."
+        } else ""
+
+        return SYSTEM + langRule + memRule + projRule + thinkRule +
             " Ekhon shomoy: $now (24-hour). " +
             "User alarm set korte, dekhte, bondho korte ba mushe dite chaile function call koro, " +
             "nijer theke bole dio na je kaj hoye geche. Shomoy shob shomoy 24-hour e dao " +
@@ -90,6 +103,8 @@ class MainActivity : Activity() {
             "volume barate/komate bolle set_volume, kichu mone rakhte bolle save_memory, " +
             "abohawa jante chaile get_weather, ar ki message ba notification ashche porhte bolle read_notifications call koro. " +
             "Notun live khobor, cricket score, bajar dor ba internet-er live tothyo jante chaile web_search call koro. " +
+            "Kono bishoye gobhir research / report banate bolle deep_research call koro. " +
+            "Nirdishto shomoye kono task/reminder set korte bolle schedule_task call koro. " +
             "Notun chhobi / logo / art banate bolle generate_image call koro (English-e detailed prompt dao). " +
             "PDF ba TXT file baniye save korte bolle create_file call koro (puro lekha content-e dao). " +
             "Google Calendar-e event add korte add_calendar_event, Gmail-e email likhte compose_email, " +
@@ -113,6 +128,7 @@ class MainActivity : Activity() {
     private var listening = false
     private var speakReply = false
     private var langTag = "bn-BD"
+    private var thinkMode = false
 
     private val TTS_MODEL = "gemini-3.1-flash-tts-preview"
     private val VOICES = listOf("Aoede", "Kore", "Leda", "Zephyr", "Sulafat", "Fast")
@@ -133,6 +149,8 @@ class MainActivity : Activity() {
     private lateinit var myVoiceBtn: Button
     private lateinit var lockBtn: Button
     private lateinit var voiceBtn: Button
+    private lateinit var thinkBtn: Button
+    private lateinit var projBtn: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -173,6 +191,8 @@ class MainActivity : Activity() {
         appPinBtn.text = appPinLabel()
         myVoiceBtn.text = myVoiceLabel()
         lockBtn.text = lockLabel()
+        thinkBtn.text = thinkLabel()
+        projBtn.text = projLabel()
         WakeService.instance?.pauseListening()
     }
 
@@ -221,6 +241,86 @@ class MainActivity : Activity() {
     private fun myVoiceLabel() = if (SpeakerStore.isEnabled(this)) "MyVoice: ON" else "MyVoice: OFF"
 
     private fun lockLabel() = if (UninstallLock.isLocked(this)) "Lock: ON" else "Lock: OFF"
+
+    private fun thinkLabel() = if (thinkMode) "Think: ON" else "Think: OFF"
+
+    private fun projLabel() = "Proj: ${ProjectStore.activeName(this)}"
+
+    private fun onProjectSelect() {
+        val projects = ProjectStore.allProjects(this)
+        val names = projects.keys.toMutableList()
+        names.add("+ Notun Project Banao")
+        AlertDialog.Builder(this)
+            .setTitle("Projects & Custom AI Mode")
+            .setItems(names.toTypedArray()) { _, which ->
+                if (which == names.size - 1) {
+                    askNewProject()
+                } else {
+                    val chosen = names[which]
+                    ProjectStore.setActive(this, chosen)
+                    projBtn.text = projLabel()
+                    append("(Project mode change hoyeche: $chosen)\n\n")
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun askNewProject() {
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        val nameBox = EditText(this).apply { hint = "Project-er naam (jemon: Tender, Exam)" }
+        val instBox = EditText(this).apply { hint = "Nabo ei project-e kivabe kaj korbe likho..." }
+        layout.addView(nameBox)
+        layout.addView(instBox)
+
+        AlertDialog.Builder(this)
+            .setTitle("Notun Project")
+            .setView(layout)
+            .setPositiveButton("Save") { _, _ ->
+                val n = nameBox.text.toString().trim()
+                val inst = instBox.text.toString().trim()
+                if (n.isNotEmpty() && inst.isNotEmpty()) {
+                    ProjectStore.addCustom(this, n, inst)
+                    projBtn.text = projLabel()
+                    append("(Notun project '$n' save ar active kora hoyeche)\n\n")
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun onOpenCanvas() {
+        val editor = EditText(this).apply {
+            setText(CanvasHelper.lastContent)
+            hint = "Ekhane boro lekha, report ba code edit koro..."
+            minLines = 10
+            gravity = Gravity.TOP or Gravity.START
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Canvas: ${CanvasHelper.lastTitle}")
+            .setView(editor)
+            .setPositiveButton("Save PDF") { _, _ ->
+                val txt = editor.text.toString().trim()
+                if (txt.isNotEmpty()) {
+                    CanvasHelper.update(CanvasHelper.lastTitle, txt)
+                    val path = FileGenHelper.createFile(this, CanvasHelper.lastTitle, txt, "pdf")
+                    append("(Canvas PDF save hoyeche: $path)\n\n")
+                }
+            }
+            .setNeutralButton("Copy") { _, _ ->
+                val txt = editor.text.toString().trim()
+                if (txt.isNotEmpty()) {
+                    CanvasHelper.update(CanvasHelper.lastTitle, txt)
+                    AppHelper.copyToClipboard(this, txt)
+                    append("(Canvas lekha copy kora hoyeche)\n\n")
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
 
     private fun onUninstallLock() {
         val box = EditText(this).apply {
@@ -370,6 +470,7 @@ class MainActivity : Activity() {
                 val resp = stream?.bufferedReader()?.use { it.readText() } ?: ""
                 if (code !in 200..299) throw Exception("HTTP $code")
                 val reply = parseReply(resp)
+                CanvasHelper.update("File_Analysis", reply.text)
                 runOnUiThread {
                     append("AI: ${reply.text}\n\n")
                     speak(reply.text)
@@ -645,10 +746,32 @@ class MainActivity : Activity() {
             text = appPinLabel()
             setOnClickListener { askAppPin() }
         }
-        val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row3.addView(screenPinBtn)
-        row3.addView(appPinBtn)
-        root.addView(row3)
+        thinkBtn = Button(this).apply {
+            text = thinkLabel()
+            setOnClickListener {
+                thinkMode = !thinkMode
+                text = thinkLabel()
+            }
+        }
+        projBtn = Button(this).apply {
+            text = projLabel()
+            setOnClickListener { onProjectSelect() }
+        }
+        val canvasBtn = Button(this).apply {
+            text = "Canvas"
+            setOnClickListener { onOpenCanvas() }
+        }
+        val row3Inner = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row3Inner.addView(screenPinBtn)
+        row3Inner.addView(appPinBtn)
+        row3Inner.addView(thinkBtn)
+        row3Inner.addView(projBtn)
+        row3Inner.addView(canvasBtn)
+        val row3Scroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(row3Inner)
+        }
+        root.addView(row3Scroll)
 
         scroll = ScrollView(this)
         chatView = TextView(this).apply {
@@ -893,9 +1016,8 @@ class MainActivity : Activity() {
 
     private fun speak(text: String) {
         stopSpeaking()
-        // Boro code ba lombo lekha hole shudhu prothom ongsho porbe
         val toRead = if (text.contains("```") || text.length > 450) {
-            "উত্তরটা স্ক্রিনে লিখে দিয়েছি, দেখে নাও।"
+            "উত্তরটা স্ক্রিনে লিখে দিয়েছি, দেখে নাও। ক্যানভাস থেকে এডিট বা পিডিএফ সেভ করতে পারবে।"
         } else {
             text
         }
@@ -1129,6 +1251,9 @@ class MainActivity : Activity() {
             try {
                 val reply = callGemini(key)
                 history.put(message("model", reply.text))
+                if (reply.text.length > 150) {
+                    CanvasHelper.update("Nabo_Note", reply.text)
+                }
                 runOnUiThread {
                     if (reply.text.isNotEmpty()) append("AI: ${reply.text}\n")
                     if (reply.note.isNotEmpty()) append("(${reply.note})\n")
@@ -1158,7 +1283,8 @@ class MainActivity : Activity() {
 
     private fun callGemini(key: String): Reply {
         var lastError = "Kono model-e uttor pawa jayni"
-        for (model in MODELS) {
+        val list = if (thinkMode) THINK_MODELS else MODELS
+        for (model in list) {
             for (attempt in 1..2) {
                 val result = request(key, model)
                 val code = result.first
@@ -1277,6 +1403,19 @@ class MainActivity : Activity() {
                     val t = Alarms.setIn(this, min, label)
                     Pair(reply, "Alarm: " + Alarms.format(t))
                 }
+            }
+            "schedule_task" -> {
+                val task = a.optString("task", "Task").ifBlank { "Task" }
+                val inMin = a.optInt("in_minutes", 0)
+                val h = a.optInt("hour", -1)
+                val m = a.optInt("minute", 0)
+                val t = when {
+                    inMin > 0 -> Alarms.setIn(this, inMin, "Task: $task")
+                    h in 0..23 && m in 0..59 -> Alarms.setAt(this, h, m, "Task: $task")
+                    else -> -1L
+                }
+                if (t > 0) Pair(reply, "Scheduled Task: $task (${Alarms.format(t)})")
+                else Pair("কখন রিমাইন্ডার দিতে হবে বুঝতে পারিনি।", "")
             }
             "list_alarms" -> Pair(reply, Alarms.describe(this))
             "stop_alarm" -> {
@@ -1429,6 +1568,20 @@ class MainActivity : Activity() {
                     else Pair("ইন্টারনেট থেকে এই তথ্যটা এখন পাওয়া যায়নি।", "")
                 }
             }
+            "deep_research" -> {
+                val topic = a.optString("topic", "").trim()
+                if (topic.isEmpty()) {
+                    Pair("কোন বিষয়ে রিসার্চ করতে হবে বলো।", "")
+                } else {
+                    val report = DeepResearchHelper.research(getKey(), topic)
+                    if (report.isNotEmpty()) {
+                        CanvasHelper.update("Research_$topic", report)
+                        Pair(report, "Deep Research done (Canvas-e edit/PDF save kora jabe)")
+                    } else {
+                        Pair("এই বিষয়ে এখন রিসার্চ করা যায়নি।", "")
+                    }
+                }
+            }
             "generate_image" -> {
                 val p = a.optString("prompt", "").trim()
                 if (p.isEmpty()) {
@@ -1450,6 +1603,7 @@ class MainActivity : Activity() {
                 if (content.isEmpty()) {
                     Pair("ফাইলে কী লিখতে হবে বুঝতে পারিনি।", "")
                 } else {
+                    CanvasHelper.update(title, content)
                     val path = FileGenHelper.createFile(this, title, content, format)
                     Pair("ফাইলটা বানিয়ে সেভ করে দিয়েছি।", "File saved: $path")
                 }
@@ -1586,7 +1740,19 @@ class MainActivity : Activity() {
             )
             .put(
                 fn(
-                    "list_alarms", "Set kora alarm-er talika dekhay",
+                    "schedule_task", "Nirdishto shomoye kono kaj ba task reminder schedule kore",
+                    JSONObject()
+                        .put("task", JSONObject().put("type", "STRING").put("description", "Task description"))
+                        .put("hour", hour)
+                        .put("minute", minute)
+                        .put("in_minutes", minutes)
+                        .put("reply", reply),
+                    listOf("task", "reply")
+                )
+            )
+            .put(
+                fn(
+                    "list_alarms", "Set kora alarm o scheduled task-er talika dekhay",
                     JSONObject().put("reply", reply), listOf("reply")
                 )
             )
@@ -1727,6 +1893,15 @@ class MainActivity : Activity() {
                 "web_search", "Internet theke live khobor, dam, score ba notun tothyo Google search kore jane",
                 JSONObject().put("query", queryP).put("reply", reply),
                 listOf("query", "reply")
+            )
+        )
+        decls.put(
+            fn(
+                "deep_research", "Kono bishoye internet theke gobhir research kore complete report banay",
+                JSONObject()
+                    .put("topic", JSONObject().put("type", "STRING").put("description", "Research topic"))
+                    .put("reply", reply),
+                listOf("topic", "reply")
             )
         )
         decls.put(
