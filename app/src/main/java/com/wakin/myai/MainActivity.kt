@@ -80,13 +80,18 @@ class MainActivity : Activity() {
         }
         val mem = MemoryStore.allText(this)
         val memRule = if (mem.isNotEmpty()) " User-er mone rakha tothyo: $mem." else ""
+        val activeProj = ProjectStore.activeName(this)
         val projInst = ProjectStore.activeInstruction(this)
-        val projRule = if (projInst.isNotEmpty()) " Active Project Mode (${ProjectStore.activeName(this)}): $projInst." else ""
+        val projRule = if (projInst.isNotEmpty()) " Active Project Mode ($activeProj): $projInst." else ""
+        val projKnowledge = ProjectKnowledgeStore.get(this, activeProj)
+        val knowledgeRule = if (projKnowledge.isNotEmpty()) " Project Reference Knowledge ($activeProj): $projKnowledge." else ""
+        val styleInst = StyleStore.activeInstruction(this)
+        val styleRule = if (styleInst.isNotEmpty()) " Writing Style: $styleInst." else ""
         val thinkRule = if (thinkMode) {
             " THINKING MODE IS ON: Think carefully step-by-step for math, logic, analysis, or coding before giving a thorough, accurate answer."
         } else ""
 
-        return SYSTEM + langRule + memRule + projRule + thinkRule +
+        return SYSTEM + langRule + memRule + projRule + knowledgeRule + styleRule + thinkRule +
             " Ekhon shomoy: $now (24-hour). " +
             "User alarm set korte, dekhte, bondho korte ba mushe dite chaile function call koro, " +
             "nijer theke bole dio na je kaj hoye geche. Shomoy shob shomoy 24-hour e dao " +
@@ -105,10 +110,11 @@ class MainActivity : Activity() {
             "Notun live khobor, cricket score, bajar dor ba internet-er live tothyo jante chaile web_search call koro. " +
             "Kono bishoye gobhir research / report banate bolle deep_research call koro. " +
             "Nirdishto shomoye kono task/reminder set korte bolle schedule_task call koro. " +
+            "Interactive website, mini app, calculator, chart ba HTML diagram banate bolle create_artifact call koro (complete single-file HTML/CSS/JS dao). " +
             "Notun chhobi / logo / art banate bolle generate_image call koro (English-e detailed prompt dao). " +
             "PDF ba TXT file baniye save korte bolle create_file call koro (puro lekha content-e dao). " +
             "Google Calendar-e event add korte add_calendar_event, Gmail-e email likhte compose_email, " +
-            "ar Google Maps-e rasta ba jayga dekhte maps_navigate call koro. " +
+            "Google Drive-e file khujte open_drive, ar Google Maps-e rasta ba jayga dekhte maps_navigate call koro. " +
             "play_song call korar shomoy user jei gaan-er kotha boleche (jemon 'panchi banu urti firu', 'Choo Lo', 'Moho', 'Aadat'), " +
             "OBOSHOI exact oi gaan-er naam-tai song parameter-e dibe — ager kono gaan nijer theke boshiye dibe na! " +
             "Voice-to-text-e shudhu chhoto banan vul thakle shudhrabe: 'মোহ' / 'মোহো' / 'moh' / 'more' -> 'Moho', " +
@@ -151,6 +157,7 @@ class MainActivity : Activity() {
     private lateinit var voiceBtn: Button
     private lateinit var thinkBtn: Button
     private lateinit var projBtn: Button
+    private lateinit var styleBtn: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -193,6 +200,7 @@ class MainActivity : Activity() {
         lockBtn.text = lockLabel()
         thinkBtn.text = thinkLabel()
         projBtn.text = projLabel()
+        styleBtn.text = styleLabel()
         WakeService.instance?.pauseListening()
     }
 
@@ -246,21 +254,89 @@ class MainActivity : Activity() {
 
     private fun projLabel() = "Proj: ${ProjectStore.activeName(this)}"
 
+    private fun styleLabel() = "Style: ${StyleStore.activeName(this)}"
+
+    private fun onStyleSelect() {
+        val names = StyleStore.PRESETS.keys.toMutableList()
+        names.add("Custom Style...")
+        AlertDialog.Builder(this)
+            .setTitle("Writing Style")
+            .setItems(names.toTypedArray()) { _, which ->
+                if (which == names.size - 1) {
+                    val box = EditText(this).apply {
+                        hint = "Lekhar style likho (jemon: Bullet point-e shohoj Bangla-y likhbe)"
+                    }
+                    AlertDialog.Builder(this)
+                        .setTitle("Custom Writing Style")
+                        .setView(box)
+                        .setPositiveButton("Save") { _, _ ->
+                            val s = box.text.toString().trim()
+                            if (s.isNotEmpty()) {
+                                StyleStore.setCustom(this, s)
+                                styleBtn.text = styleLabel()
+                                append("(Custom Style set kora hoyeche)\n\n")
+                            }
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                } else {
+                    val chosen = names[which]
+                    StyleStore.setActive(this, chosen)
+                    styleBtn.text = styleLabel()
+                    append("(Style change hoyeche: $chosen)\n\n")
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun onOpenArtifact() {
+        if (ArtifactHelper.lastHtml.isBlank()) {
+            append("(Ekhono kono Artifact toiri hoyni. Bolo: 'Amar jonno ekta calculator HTML banao')\n\n")
+            return
+        }
+        ArtifactHelper.showPreview(this, ArtifactHelper.lastTitle, ArtifactHelper.lastHtml) { msg ->
+            append("(Artifact: $msg)\n\n")
+        }
+    }
+
     private fun onProjectSelect() {
         val projects = ProjectStore.allProjects(this)
         val names = projects.keys.toMutableList()
+        names.add("+ Active Project-e Knowledge/Note Add")
         names.add("+ Notun Project Banao")
         AlertDialog.Builder(this)
-            .setTitle("Projects & Custom AI Mode")
+            .setTitle("Projects & Knowledge")
             .setItems(names.toTypedArray()) { _, which ->
-                if (which == names.size - 1) {
-                    askNewProject()
-                } else {
-                    val chosen = names[which]
-                    ProjectStore.setActive(this, chosen)
-                    projBtn.text = projLabel()
-                    append("(Project mode change hoyeche: $chosen)\n\n")
+                when (which) {
+                    names.size - 1 -> askNewProject()
+                    names.size - 2 -> askProjectKnowledge()
+                    else -> {
+                        val chosen = names[which]
+                        ProjectStore.setActive(this, chosen)
+                        projBtn.text = projLabel()
+                        append("(Project mode change hoyeche: $chosen)\n\n")
+                    }
                 }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun askProjectKnowledge() {
+        val active = ProjectStore.activeName(this)
+        val box = EditText(this).apply {
+            setText(ProjectKnowledgeStore.get(this@MainActivity, active))
+            hint = "Ei project-er jonno jekono reference note ba tothyo likhe rakho..."
+            minLines = 6
+            gravity = Gravity.TOP or Gravity.START
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Knowledge ($active)")
+            .setView(box)
+            .setPositiveButton("Save") { _, _ ->
+                ProjectKnowledgeStore.save(this, active, box.text.toString())
+                append("($active project-er knowledge save hoyeche)\n\n")
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -757,16 +833,26 @@ class MainActivity : Activity() {
             text = projLabel()
             setOnClickListener { onProjectSelect() }
         }
+        styleBtn = Button(this).apply {
+            text = styleLabel()
+            setOnClickListener { onStyleSelect() }
+        }
         val canvasBtn = Button(this).apply {
             text = "Canvas"
             setOnClickListener { onOpenCanvas() }
+        }
+        val artifactBtn = Button(this).apply {
+            text = "Artifact"
+            setOnClickListener { onOpenArtifact() }
         }
         val row3Inner = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row3Inner.addView(screenPinBtn)
         row3Inner.addView(appPinBtn)
         row3Inner.addView(thinkBtn)
         row3Inner.addView(projBtn)
+        row3Inner.addView(styleBtn)
         row3Inner.addView(canvasBtn)
+        row3Inner.addView(artifactBtn)
         val row3Scroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             addView(row3Inner)
@@ -1360,7 +1446,7 @@ class MainActivity : Activity() {
                 if (fnName in listOf(
                         "open_app", "search_in_app", "play_song",
                         "type_text", "make_call", "toggle_torch", "set_volume",
-                        "add_calendar_event", "compose_email", "maps_navigate"
+                        "add_calendar_event", "compose_email", "maps_navigate", "open_drive"
                     ) && r.second.isNotEmpty()
                 ) {
                     silent = true
@@ -1582,6 +1668,22 @@ class MainActivity : Activity() {
                     }
                 }
             }
+            "create_artifact" -> {
+                val title = a.optString("title", "Nabo_App")
+                val html = a.optString("html", "").trim()
+                if (html.isEmpty()) {
+                    Pair("আর্টিফ্যাক্ট তৈরি করা যায়নি।", "")
+                } else {
+                    ArtifactHelper.update(title, html)
+                    CanvasHelper.update(title, html)
+                    runOnUiThread {
+                        ArtifactHelper.showPreview(this, title, html) { msg ->
+                            append("(Artifact: $msg)\n\n")
+                        }
+                    }
+                    Pair("লাইভ প্রিভিউ খুলে দিয়েছি, দেখে নাও।", "Artifact ready: $title")
+                }
+            }
             "generate_image" -> {
                 val p = a.optString("prompt", "").trim()
                 if (p.isEmpty()) {
@@ -1638,6 +1740,13 @@ class MainActivity : Activity() {
                     continuousMode = false
                     Pair("", "Maps: $place")
                 }
+            }
+            "open_drive" -> {
+                val q = a.optString("query", "").trim()
+                DriveHelper.openDrive(this, q)
+                wakeMode = false
+                continuousMode = false
+                Pair("", if (q.isEmpty()) "Google Drive opened" else "Drive search: $q")
             }
             else -> Pair(reply, "")
         }
@@ -1906,6 +2015,16 @@ class MainActivity : Activity() {
         )
         decls.put(
             fn(
+                "create_artifact", "Interactive HTML/CSS/JS app, website, calculator ba diagram toiri kore live preview dekhay",
+                JSONObject()
+                    .put("title", JSONObject().put("type", "STRING").put("description", "Artifact title"))
+                    .put("html", JSONObject().put("type", "STRING").put("description", "Complete self-contained HTML/CSS/JS code"))
+                    .put("reply", reply),
+                listOf("title", "html", "reply")
+            )
+        )
+        decls.put(
+            fn(
                 "generate_image", "User-er bornona moto notun chhobi, logo ba art toiri kore",
                 JSONObject().put(
                     "prompt",
@@ -1956,6 +2075,15 @@ class MainActivity : Activity() {
                     .put("navigate", JSONObject().put("type", "BOOLEAN").put("description", "true for directions, false to view place"))
                     .put("reply", reply),
                 listOf("place", "reply")
+            )
+        )
+        decls.put(
+            fn(
+                "open_drive", "Google Drive khole ba Drive-e kono file search kore",
+                JSONObject()
+                    .put("query", JSONObject().put("type", "STRING").put("description", "File name to search, or empty to open Drive"))
+                    .put("reply", reply),
+                listOf("reply")
             )
         )
 
