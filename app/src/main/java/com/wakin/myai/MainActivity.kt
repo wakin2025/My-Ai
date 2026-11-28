@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioAttributes
 import android.media.AudioFormat
@@ -31,9 +32,9 @@ import android.speech.tts.UtteranceProgressListener
 import android.text.InputType
 import android.util.Base64
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -127,13 +128,20 @@ class MainActivity : Activity() {
 
     private lateinit var rootLayout: LinearLayout
     private lateinit var topBar: LinearLayout
-    private lateinit var bottomBar: LinearLayout
+    private lateinit var bottomWrapper: LinearLayout
+    private lateinit var inputPill: LinearLayout
     private lateinit var titleView: TextView
+    private lateinit var statusLine: TextView
+    private lateinit var newBtn: TextView
+    private lateinit var menuBtn: TextView
+    private lateinit var fileBtn: TextView
+    private lateinit var camBtn: TextView
+    private lateinit var micBtn: TextView
+    private lateinit var sendBtn: TextView
     private lateinit var chatContainer: LinearLayout
     private lateinit var scroll: ScrollView
     private lateinit var input: EditText
-    private lateinit var micBtn: Button
-    private lateinit var statusLine: TextView
+    private var typingView: View? = null
 
     private var history = JSONArray()
     private val uiMessages = ArrayList<ChatHistoryStore.UiMsg>()
@@ -201,28 +209,124 @@ class MainActivity : Activity() {
     }
 
     private fun updateStatusLine() {
-        val wake = if (WakeService.instance != null) "Nabo:ON" else "Nabo:OFF"
-        val think = if (thinkMode) " | Think:ON" else ""
+        val wake = if (WakeService.instance != null) "● Live" else "○ Idle"
+        val think = if (thinkMode) " • Think" else ""
         val proj = ProjectStore.activeName(this)
-        val style = StyleStore.activeName(this)
-        statusLine.text = "$wake | $voiceName | $proj | $style$think"
+        statusLine.text = "$wake • $voiceName • $proj$think"
     }
 
     private fun restoreHistory() {
         history = ChatHistoryStore.loadApiHistory(this)
         val saved = ChatHistoryStore.loadUi(this)
         uiMessages.clear()
-        chatContainer.removeAllViews()
-        for (m in saved) {
-            uiMessages.add(m)
-            renderBubble(m.role, m.text)
+        uiMessages.addAll(saved)
+    }
+
+    private fun showTypingIndicator(show: Boolean) {
+        typingView?.let { chatContainer.removeView(it) }
+        typingView = null
+        if (!show) return
+        val dark = ThemeStore.isDark(this)
+        val tv = TextView(this).apply {
+            text = "নাবো ভাবছে..."
+            textSize = 13.5f
+            setTextColor(if (dark) Color.parseColor("#93C5FD") else Color.parseColor("#1D4ED8"))
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(if (dark) Color.parseColor("#1E2430") else Color.parseColor("#E0ECFF"))
+            }
         }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.START
+            setPadding(0, dp(6), 0, dp(6))
+            addView(tv)
+        }
+        typingView = row
+        chatContainer.addView(row)
         scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
+    }
+
+    private fun renderWelcomeScreen() {
+        val dark = ThemeStore.isDark(this)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(16), dp(42), dp(16), dp(24))
+        }
+
+        val badge = TextView(this).apply {
+            text = "N"
+            textSize = 30f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#1D4ED8"), Color.parseColor("#7C3AED"))
+            ).apply { shape = GradientDrawable.OVAL }
+        }
+        box.addView(badge, LinearLayout.LayoutParams(dp(68), dp(68)))
+
+        val hello = TextView(this).apply {
+            text = "হ্যালো ওয়াকিন! আমি নাবো"
+            textSize = 21f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(if (dark) Color.WHITE else Color.parseColor("#0F172A"))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(14), 0, dp(4))
+        }
+        box.addView(hello)
+
+        val sub = TextView(this).apply {
+            text = "আজ কীভাবে সাহায্য করতে পারি?"
+            textSize = 14f
+            setTextColor(if (dark) Color.parseColor("#94A3B8") else Color.parseColor("#64748B"))
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(20))
+        }
+        box.addView(sub)
+
+        val suggestions = listOf(
+            "☀️ গুড মর্নিং নাবো" to "গুড মর্নিং নাবো",
+            "🌤️ আজকের আবহাওয়া" to "ভৈরবের আবহাওয়া কেমন?",
+            "🎨 একটা ছবি বানাও" to "একটা সুন্দর পাহাড়ের সূর্যোদয়ের ছবি বানাও",
+            "🔋 ব্যাটারি কত?" to "ব্যাটারি কত পার্সেন্ট?"
+        )
+
+        for ((label, prompt) in suggestions) {
+            val chip = TextView(this).apply {
+                text = label
+                textSize = 14f
+                setTextColor(if (dark) Color.parseColor("#E2E8F0") else Color.parseColor("#1E293B"))
+                setPadding(dp(16), dp(11), dp(16), dp(11))
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(20).toFloat()
+                    setColor(if (dark) Color.parseColor("#1E222B") else Color.WHITE)
+                    setStroke(dp(1), if (dark) Color.parseColor("#334155") else Color.parseColor("#CBD5E1"))
+                }
+                setOnClickListener {
+                    speakReply = false
+                    input.setText(prompt)
+                    sendMessage()
+                }
+            }
+            box.addView(
+                chip,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    setMargins(dp(12), dp(5), dp(12), dp(5))
+                }
+            )
+        }
+        chatContainer.addView(box)
     }
 
     private fun addMessage(role: String, text: String) {
         val clean = text.trim()
         if (clean.isEmpty()) return
+        if (uiMessages.isEmpty()) chatContainer.removeAllViews()
         uiMessages.add(ChatHistoryStore.UiMsg(role, clean))
         ChatHistoryStore.saveUi(this, uiMessages)
         renderBubble(role, clean)
@@ -236,7 +340,7 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(0, dp(4), 0, dp(4)) }
+            ).apply { setMargins(0, dp(5), 0, dp(5)) }
             gravity = when (role) {
                 "user" -> Gravity.END
                 "ai" -> Gravity.START
@@ -244,51 +348,140 @@ class MainActivity : Activity() {
             }
         }
 
-        val tv = TextView(this).apply {
-            this.text = text
-            textSize = if (role == "note") 12.5f else 15.5f
-            setTextIsSelectable(true)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            maxWidth = (resources.displayMetrics.widthPixels * 0.80f).toInt()
+        if (role == "ai") {
+            val av = TextView(this).apply {
+                text = "N"
+                textSize = 12f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Color.parseColor("#1D4ED8"), Color.parseColor("#7C3AED"))
+                ).apply { shape = GradientDrawable.OVAL }
+            }
+            row.addView(
+                av,
+                LinearLayout.LayoutParams(dp(26), dp(26)).apply {
+                    setMargins(0, dp(4), dp(8), 0)
+                }
+            )
         }
 
-        val bg = GradientDrawable().apply { cornerRadius = dp(14).toFloat() }
+        val tv = TextView(this).apply {
+            this.text = text
+            textSize = if (role == "note") 12f else 15.5f
+            setTextIsSelectable(true)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            maxWidth = (resources.displayMetrics.widthPixels * 0.78f).toInt()
+        }
+
         when (role) {
             "user" -> {
-                bg.setColor(Color.parseColor("#1976D2"))
+                tv.background = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Color.parseColor("#2563EB"), Color.parseColor("#6D28D9"))
+                ).apply {
+                    cornerRadii = floatArrayOf(
+                        dp(18).toFloat(), dp(18).toFloat(),
+                        dp(4).toFloat(), dp(4).toFloat(),
+                        dp(18).toFloat(), dp(18).toFloat(),
+                        dp(18).toFloat(), dp(18).toFloat()
+                    )
+                }
                 tv.setTextColor(Color.WHITE)
             }
             "ai" -> {
-                bg.setColor(if (dark) Color.parseColor("#24262B") else Color.WHITE)
-                tv.setTextColor(if (dark) Color.parseColor("#F1F3F4") else Color.parseColor("#111111"))
+                tv.background = GradientDrawable().apply {
+                    cornerRadii = floatArrayOf(
+                        dp(4).toFloat(), dp(4).toFloat(),
+                        dp(18).toFloat(), dp(18).toFloat(),
+                        dp(18).toFloat(), dp(18).toFloat(),
+                        dp(18).toFloat(), dp(18).toFloat()
+                    )
+                    setColor(if (dark) Color.parseColor("#1E222B") else Color.WHITE)
+                    setStroke(dp(1), if (dark) Color.parseColor("#2D3548") else Color.parseColor("#E2E8F0"))
+                }
+                tv.setTextColor(if (dark) Color.parseColor("#F1F5F9") else Color.parseColor("#0F172A"))
             }
             else -> {
-                bg.setColor(Color.TRANSPARENT)
-                tv.setTextColor(if (dark) Color.parseColor("#9AA0A6") else Color.parseColor("#5F6368"))
+                tv.setPadding(dp(12), dp(4), dp(12), dp(4))
+                tv.background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(if (dark) Color.parseColor("#1A1E26") else Color.parseColor("#E2E8F0"))
+                }
+                tv.setTextColor(if (dark) Color.parseColor("#94A3B8") else Color.parseColor("#475569"))
             }
         }
-        tv.background = bg
         row.addView(tv)
         chatContainer.addView(row)
     }
 
+    private fun stylePillBtn(v: TextView, bgColor: Int, txtColor: Int, radiusDp: Int = 18) {
+        v.setTextColor(txtColor)
+        v.background = GradientDrawable().apply {
+            cornerRadius = dp(radiusDp).toFloat()
+            setColor(bgColor)
+        }
+    }
+
+    private fun updateMicVisual() {
+        if (listening) {
+            stylePillBtn(micBtn, Color.parseColor("#DC2626"), Color.WHITE, 20)
+            micBtn.text = "■"
+        } else {
+            val dark = ThemeStore.isDark(this)
+            stylePillBtn(
+                micBtn,
+                if (dark) Color.parseColor("#283040") else Color.parseColor("#E2E8F0"),
+                if (dark) Color.WHITE else Color.parseColor("#0F172A"),
+                20
+            )
+            micBtn.text = "🎙"
+        }
+    }
+
     private fun applyTheme() {
         val dark = ThemeStore.isDark(this)
-        rootLayout.setBackgroundColor(if (dark) Color.parseColor("#121316") else Color.parseColor("#F1F3F6"))
-        topBar.setBackgroundColor(if (dark) Color.parseColor("#1B1D22") else Color.WHITE)
-        bottomBar.setBackgroundColor(if (dark) Color.parseColor("#1B1D22") else Color.WHITE)
-        titleView.setTextColor(if (dark) Color.WHITE else Color.parseColor("#111111"))
-        statusLine.setTextColor(if (dark) Color.parseColor("#9AA0A6") else Color.parseColor("#5F6368"))
-        input.setTextColor(if (dark) Color.WHITE else Color.BLACK)
-        input.setHintTextColor(if (dark) Color.parseColor("#888888") else Color.parseColor("#666666"))
-        val inBg = GradientDrawable().apply {
-            cornerRadius = dp(18).toFloat()
-            setColor(if (dark) Color.parseColor("#2A2D34") else Color.parseColor("#EAECEF"))
+        window.statusBarColor = if (dark) Color.parseColor("#0B0F17") else Color.parseColor("#F8FAFC")
+
+        rootLayout.setBackgroundColor(if (dark) Color.parseColor("#0B0F17") else Color.parseColor("#F1F5F9"))
+        topBar.setBackgroundColor(if (dark) Color.parseColor("#111827") else Color.WHITE)
+        bottomWrapper.setBackgroundColor(if (dark) Color.parseColor("#0B0F17") else Color.parseColor("#F1F5F9"))
+
+        titleView.setTextColor(if (dark) Color.WHITE else Color.parseColor("#0F172A"))
+        statusLine.setTextColor(if (dark) Color.parseColor("#38BDF8") else Color.parseColor("#2563EB"))
+
+        val headerBtnBg = if (dark) Color.parseColor("#1F2937") else Color.parseColor("#E2E8F0")
+        val headerBtnTxt = if (dark) Color.WHITE else Color.parseColor("#0F172A")
+        stylePillBtn(newBtn, headerBtnBg, headerBtnTxt, 16)
+        stylePillBtn(menuBtn, headerBtnBg, headerBtnTxt, 16)
+
+        inputPill.background = GradientDrawable().apply {
+            cornerRadius = dp(26).toFloat()
+            setColor(if (dark) Color.parseColor("#1A202C") else Color.WHITE)
+            setStroke(dp(1), if (dark) Color.parseColor("#2D3748") else Color.parseColor("#CBD5E1"))
         }
-        input.background = inBg
+        input.setTextColor(if (dark) Color.WHITE else Color.parseColor("#0F172A"))
+        input.setHintTextColor(if (dark) Color.parseColor("#64748B") else Color.parseColor("#94A3B8"))
+
+        val iconBg = if (dark) Color.parseColor("#283040") else Color.parseColor("#E2E8F0")
+        val iconTxt = if (dark) Color.WHITE else Color.parseColor("#0F172A")
+        stylePillBtn(fileBtn, iconBg, iconTxt, 20)
+        stylePillBtn(camBtn, iconBg, iconTxt, 20)
+        updateMicVisual()
+        sendBtn.setTextColor(Color.WHITE)
+        sendBtn.background = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(Color.parseColor("#2563EB"), Color.parseColor("#7C3AED"))
+        ).apply { shape = GradientDrawable.OVAL }
 
         chatContainer.removeAllViews()
-        for (m in uiMessages) renderBubble(m.role, m.text)
+        if (uiMessages.isEmpty()) {
+            renderWelcomeScreen()
+        } else {
+            for (m in uiMessages) renderBubble(m.role, m.text)
+        }
         scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
     }
 
@@ -298,7 +491,7 @@ class MainActivity : Activity() {
         uiMessages.clear()
         ChatHistoryStore.clearAll(this)
         chatContainer.removeAllViews()
-        addMessage("note", "Notun chat shuru hoyeche")
+        renderWelcomeScreen()
     }
 
     private fun onSettingsClicked() {
@@ -333,7 +526,7 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this)) {
             val i = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
             startActivity(i)
-            addMessage("note", "Age 'Display over other apps' permission ON koro, tarpor abar Floating Bubble ON koro")
+            addMessage("note", "Age 'Display over other apps' permission ON koro")
             return
         }
         startService(Intent(this, FloatingBubbleService::class.java))
@@ -432,7 +625,7 @@ class MainActivity : Activity() {
         try { recognizer?.cancel(); recognizer?.destroy() } catch (e: Exception) {}
         recognizer = null
         listening = false
-        micBtn.text = "Mic"
+        updateMicVisual()
     }
 
     private fun stopContinuous() {
@@ -685,6 +878,7 @@ class MainActivity : Activity() {
         }
         input.setText("")
         addMessage("user", "$tag $prompt")
+        showTypingIndicator(true)
         speakReply = true
 
         thread {
@@ -711,11 +905,13 @@ class MainActivity : Activity() {
                 val reply = parseReply(resp)
                 CanvasHelper.update("File_Analysis", reply.text)
                 runOnUiThread {
+                    showTypingIndicator(false)
                     addMessage("ai", reply.text)
                     speak(reply.text)
                 }
             } catch (e: Exception) {
                 runOnUiThread {
+                    showTypingIndicator(false)
                     stopSpeaking()
                     addMessage("note", "Network/Error: ${e.message}")
                 }
@@ -878,84 +1074,110 @@ class MainActivity : Activity() {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
+    private fun makeActionBtn(label: String, sizeSp: Float, onClick: () -> Unit): TextView =
+        TextView(this).apply {
+            text = label
+            textSize = sizeSp
+            gravity = Gravity.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+            setOnClickListener { onClick() }
+        }
+
     private fun buildUi() {
         val match = ViewGroup.LayoutParams.MATCH_PARENT
         val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
 
         rootLayout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
+        // Modern Top Header
         topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(22), dp(8), dp(8))
+            setPadding(dp(14), dp(14), dp(12), dp(12))
+            elevation = dp(4).toFloat()
         }
+
+        val logo = TextView(this).apply {
+            text = "N"
+            textSize = 18f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#1D4ED8"), Color.parseColor("#7C3AED"))
+            ).apply { shape = GradientDrawable.OVAL }
+        }
+        topBar.addView(logo, LinearLayout.LayoutParams(dp(38), dp(38)).apply { setMargins(0, 0, dp(10), 0) })
+
         val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         titleView = TextView(this).apply {
-            text = "নাবো (MyAI)"
-            textSize = 20f
+            text = "নাবো"
+            textSize = 19f
+            typeface = Typeface.DEFAULT_BOLD
         }
-        statusLine = TextView(this).apply { textSize = 11f }
+        statusLine = TextView(this).apply { textSize = 11.5f }
         titleCol.addView(titleView)
         titleCol.addView(statusLine)
         topBar.addView(titleCol, LinearLayout.LayoutParams(0, wrap, 1f))
 
-        val newBtn = Button(this).apply {
-            text = "New"
-            setOnClickListener { onNewChat() }
+        newBtn = makeActionBtn("+ New", 13f) { onNewChat() }.apply {
+            setPadding(dp(12), dp(7), dp(12), dp(7))
         }
-        topBar.addView(newBtn)
+        topBar.addView(newBtn, LinearLayout.LayoutParams(wrap, wrap).apply { setMargins(0, 0, dp(8), 0) })
 
-        val menuBtn = Button(this).apply {
-            text = "⚙"
-            setOnClickListener { onSettingsClicked() }
+        menuBtn = makeActionBtn("⚙", 18f) { onSettingsClicked() }.apply {
+            setPadding(dp(10), dp(4), dp(10), dp(4))
         }
-        topBar.addView(menuBtn)
+        topBar.addView(menuBtn, LinearLayout.LayoutParams(dp(38), dp(38)))
         rootLayout.addView(topBar)
 
-        scroll = ScrollView(this).apply { setPadding(dp(10), dp(6), dp(10), dp(6)) }
+        // Chat Area
+        scroll = ScrollView(this).apply {
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            isVerticalScrollBarEnabled = false
+        }
         chatContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(chatContainer)
         rootLayout.addView(scroll, LinearLayout.LayoutParams(match, 0, 1f))
 
-        bottomBar = LinearLayout(this).apply {
+        // Floating Pill Bottom Bar
+        bottomWrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(6), dp(10), dp(10))
+        }
+        inputPill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(6), dp(8), dp(8))
+            setPadding(dp(6), dp(5), dp(6), dp(5))
         }
-        val fileBtn = Button(this).apply {
-            text = "+"
-            setOnClickListener { onPickFile() }
-        }
-        bottomBar.addView(fileBtn, LinearLayout.LayoutParams(dp(44), wrap))
 
-        val camBtn = Button(this).apply {
-            text = "Cam"
-            setOnClickListener { onCamera() }
-        }
-        bottomBar.addView(camBtn, LinearLayout.LayoutParams(dp(58), wrap))
+        fileBtn = makeActionBtn("+", 20f) { onPickFile() }
+        inputPill.addView(fileBtn, LinearLayout.LayoutParams(dp(38), dp(38)).apply { setMargins(0, 0, dp(5), 0) })
+
+        camBtn = makeActionBtn("📷", 15f) { onCamera() }
+        inputPill.addView(camBtn, LinearLayout.LayoutParams(dp(38), dp(38)).apply { setMargins(0, 0, dp(6), 0) })
 
         input = EditText(this).apply {
-            hint = "Likho..."
+            hint = "নাবো-কে কিছু বলো..."
             maxLines = 4
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = null
+            textSize = 15.5f
+            setPadding(dp(4), dp(6), dp(4), dp(6))
         }
-        bottomBar.addView(input, LinearLayout.LayoutParams(0, wrap, 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
+        inputPill.addView(input, LinearLayout.LayoutParams(0, wrap, 1f))
 
-        micBtn = Button(this).apply {
-            text = "Mic"
-            setOnClickListener { onMic() }
-        }
-        bottomBar.addView(micBtn, LinearLayout.LayoutParams(dp(58), wrap))
+        micBtn = makeActionBtn("🎙", 16f) { onMic() }
+        inputPill.addView(micBtn, LinearLayout.LayoutParams(dp(38), dp(38)).apply { setMargins(dp(4), 0, dp(5), 0) })
 
-        val sendBtn = Button(this).apply {
-            text = "Go"
-            setOnClickListener {
-                speakReply = false
-                sendMessage()
-            }
+        sendBtn = makeActionBtn("➤", 16f) {
+            speakReply = false
+            sendMessage()
         }
-        bottomBar.addView(sendBtn, LinearLayout.LayoutParams(dp(54), wrap))
-        rootLayout.addView(bottomBar)
+        inputPill.addView(sendBtn, LinearLayout.LayoutParams(dp(40), dp(40)))
+
+        bottomWrapper.addView(inputPill, LinearLayout.LayoutParams(match, wrap))
+        rootLayout.addView(bottomWrapper)
 
         setContentView(rootLayout)
     }
@@ -1021,14 +1243,15 @@ class MainActivity : Activity() {
         val r = SpeechRecognizer.createSpeechRecognizer(this)
         recognizer = r
         r.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) { listening = true; micBtn.text = "Stop" }
+            override fun onReadyForSpeech(params: Bundle?) { listening = true; updateMicVisual() }
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() { listening = false }
+            override fun onEndOfSpeech() { listening = false; updateMicVisual() }
 
             override fun onError(error: Int) {
                 listening = false
+                updateMicVisual()
                 if (continuousMode && inForeground && !busy) {
                     val delay = when (error) {
                         SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 1500L
@@ -1038,13 +1261,12 @@ class MainActivity : Activity() {
                     handler.postDelayed({
                         if (continuousMode && inForeground && !busy && !listening) startListening()
                     }, delay)
-                } else {
-                    micBtn.text = "Mic"
                 }
             }
 
             override fun onResults(results: Bundle?) {
                 listening = false
+                updateMicVisual()
                 val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
                 if (!text.isNullOrBlank()) {
                     speakReply = true
@@ -1054,8 +1276,6 @@ class MainActivity : Activity() {
                     handler.postDelayed({
                         if (continuousMode && inForeground && !busy && !listening) startListening()
                     }, 350)
-                } else {
-                    micBtn.text = "Mic"
                 }
             }
 
@@ -1072,7 +1292,7 @@ class MainActivity : Activity() {
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 12000L)
         }
         listening = true
-        micBtn.text = "Stop"
+        updateMicVisual()
         r.startListening(intent)
     }
 
@@ -1281,7 +1501,6 @@ class MainActivity : Activity() {
             return
         }
 
-        // Offline Instant Commands & Routines (Zero API Delay)
         val offline = OfflineCommandHelper.tryHandle(this, text)
         if (offline != null) {
             val shouldSpeak = speakReply
@@ -1304,6 +1523,7 @@ class MainActivity : Activity() {
         val shouldSpeak = speakReply
         input.setText("")
         addMessage("user", text)
+        showTypingIndicator(true)
         val userMsg = message("user", text)
         history.put(userMsg)
 
@@ -1318,6 +1538,7 @@ class MainActivity : Activity() {
                     CanvasHelper.update("Nabo_Note", reply.text)
                 }
                 runOnUiThread {
+                    showTypingIndicator(false)
                     if (reply.text.isNotEmpty()) addMessage("ai", reply.text)
                     if (reply.note.isNotEmpty()) addMessage("note", reply.note)
                     if (shouldSpeak && !reply.silent && reply.text.isNotEmpty()) {
@@ -1329,6 +1550,7 @@ class MainActivity : Activity() {
             } catch (e: Exception) {
                 removeFromHistory(userMsg)
                 runOnUiThread {
+                    showTypingIndicator(false)
                     stopSpeaking()
                     addMessage("note", "Network/Error: ${e.message}")
                     if (continuousMode && inForeground) {
