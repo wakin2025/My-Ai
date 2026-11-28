@@ -17,6 +17,7 @@ import android.media.AudioTrack
 import android.media.MediaPlayer
 import android.media.ToneGenerator
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -108,6 +109,8 @@ class MainActivity : Activity() {
             "abohawa jante chaile get_weather, ar ki message ba notification ashche porhte bolle read_notifications call koro. " +
             "Battery koto percent jante chaile get_battery, phone silent/vibrate/ring mode korte bolle set_ringer_mode, " +
             "ar 'Good morning' / shokaler update chaile morning_briefing call koro. " +
+            "Khoroch hisheb rakhte add_expense, ei masher khoroch jante list_expenses, " +
+            "to-do list-e kaj add korte add_todo, to-do list dekhte list_todos, ar clear korte clear_todos call koro. " +
             "Notun live khobor, cricket score, bajar dor ba internet-er live tothyo jante chaile web_search call koro. " +
             "Kono bishoye gobhir research / report banate bolle deep_research call koro. " +
             "Nirdishto shomoye kono task/reminder set korte bolle schedule_task call koro. " +
@@ -298,10 +301,73 @@ class MainActivity : Activity() {
         addMessage("note", "Notun chat shuru hoyeche")
     }
 
+    private fun onSettingsClicked() {
+        if (!SettingsLockStore.hasPin(this)) {
+            openSettingsMenu()
+            return
+        }
+        val box = EditText(this).apply {
+            hint = "Settings PIN dao"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Settings Locked")
+            .setView(box)
+            .setPositiveButton("Unlock") { _, _ ->
+                if (SettingsLockStore.check(this, box.text.toString().trim())) {
+                    openSettingsMenu()
+                } else {
+                    addMessage("note", "Settings PIN vul hoyeche!")
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun toggleFloatingBubble() {
+        if (FloatingBubbleService.running) {
+            stopService(Intent(this, FloatingBubbleService::class.java))
+            addMessage("note", "Floating Bubble bondho kora hoyeche")
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this)) {
+            val i = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+            startActivity(i)
+            addMessage("note", "Age 'Display over other apps' permission ON koro, tarpor abar Floating Bubble ON koro")
+            return
+        }
+        startService(Intent(this, FloatingBubbleService::class.java))
+        addMessage("note", "Floating Bubble ON! Niche X-e tene kete dite parbe")
+    }
+
+    private fun askSettingsPin() {
+        val box = EditText(this).apply {
+            hint = "Notun Settings PIN (4+ number)"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Settings Menu PIN Lock")
+            .setView(box)
+            .setPositiveButton("Save") { _, _ ->
+                val p = box.text.toString().trim()
+                if (p.length >= 4) {
+                    SettingsLockStore.setPin(this, p)
+                    addMessage("note", "Settings PIN Lock ON hoyeche")
+                } else addMessage("note", "PIN kompokkhe 4 number hote hobe")
+            }
+            .setNeutralButton("Remove Lock") { _, _ ->
+                SettingsLockStore.clearPin(this)
+                addMessage("note", "Settings PIN Lock OFF kora hoyeche")
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun openSettingsMenu() {
         val dark = ThemeStore.isDark(this)
         val items = arrayOf(
             if (WakeService.instance != null) "Nabo Wake-Word: ON" else "Nabo Wake-Word: OFF",
+            if (FloatingBubbleService.running) "Floating Bubble (Messenger): ON" else "Floating Bubble (Messenger): OFF",
             if (SpeakerStore.isEnabled(this)) "MyVoice Lock: ON" else "MyVoice Lock: OFF",
             if (dark) "Theme: Dark Mode (Switch Light)" else "Theme: Light Mode (Switch Dark)",
             "Language: ${if (langTag == "bn-BD") "Bangla" else "English"}",
@@ -311,6 +377,7 @@ class MainActivity : Activity() {
             "Writing Style: ${StyleStore.activeName(this)}",
             "Open Canvas (Edit / PDF)",
             "Open Last Artifact (Live Preview)",
+            if (SettingsLockStore.hasPin(this)) "Settings PIN Lock: ON" else "Settings PIN Lock: OFF",
             if (UninstallLock.isLocked(this)) "Uninstall Lock: ON" else "Uninstall Lock: OFF",
             "Screen Lock PIN (${if (PinStore.hasScreen(this)) "SET" else "NO"})",
             "App Lock PIN (${if (PinStore.hasApp(this)) "SET" else "NO"})",
@@ -321,30 +388,29 @@ class MainActivity : Activity() {
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> toggleWake()
-                    1 -> onMyVoice()
-                    2 -> {
-                        ThemeStore.toggle(this)
-                        applyTheme()
-                    }
-                    3 -> {
+                    1 -> toggleFloatingBubble()
+                    2 -> onMyVoice()
+                    3 -> { ThemeStore.toggle(this); applyTheme() }
+                    4 -> {
                         langTag = if (langTag == "bn-BD") "en-US" else "bn-BD"
                         updateStatusLine()
                         addMessage("note", "Language: ${if (langTag == "bn-BD") "Bangla" else "English"}")
                     }
-                    4 -> nextVoice()
-                    5 -> {
+                    5 -> nextVoice()
+                    6 -> {
                         thinkMode = !thinkMode
                         updateStatusLine()
                         addMessage("note", if (thinkMode) "Think Mode ON" else "Think Mode OFF")
                     }
-                    6 -> onProjectSelect()
-                    7 -> onStyleSelect()
-                    8 -> onOpenCanvas()
-                    9 -> onOpenArtifact()
-                    10 -> onUninstallLock()
-                    11 -> askScreenPin()
-                    12 -> askAppPin()
-                    13 -> askKey()
+                    7 -> onProjectSelect()
+                    8 -> onStyleSelect()
+                    9 -> onOpenCanvas()
+                    10 -> onOpenArtifact()
+                    11 -> askSettingsPin()
+                    12 -> onUninstallLock()
+                    13 -> askScreenPin()
+                    14 -> askAppPin()
+                    15 -> askKey()
                 }
             }
             .setNegativeButton("Close", null)
@@ -354,9 +420,7 @@ class MainActivity : Activity() {
     private fun onSpeakFinished() {
         if (continuousMode && inForeground && !busy) {
             handler.postDelayed({
-                if (continuousMode && inForeground && !busy && !listening) {
-                    startListening()
-                }
+                if (continuousMode && inForeground && !busy && !listening) startListening()
             }, 400)
         } else if (wakeMode && !continuousMode) {
             handler.postDelayed({ finishWake() }, 600)
@@ -365,11 +429,7 @@ class MainActivity : Activity() {
 
     private fun stopListeningOnly() {
         handler.removeCallbacksAndMessages(null)
-        try {
-            recognizer?.cancel()
-            recognizer?.destroy()
-        } catch (e: Exception) {
-        }
+        try { recognizer?.cancel(); recognizer?.destroy() } catch (e: Exception) {}
         recognizer = null
         listening = false
         micBtn.text = "Mic"
@@ -389,9 +449,7 @@ class MainActivity : Activity() {
             .setTitle("Writing Style")
             .setItems(names.toTypedArray()) { _, which ->
                 if (which == names.size - 1) {
-                    val box = EditText(this).apply {
-                        hint = "Lekhar style likho (jemon: Bullet point-e shohoj Bangla-y likhbe)"
-                    }
+                    val box = EditText(this).apply { hint = "Lekhar style likho..." }
                     AlertDialog.Builder(this)
                         .setTitle("Custom Writing Style")
                         .setView(box)
@@ -453,7 +511,7 @@ class MainActivity : Activity() {
         val active = ProjectStore.activeName(this)
         val box = EditText(this).apply {
             setText(ProjectKnowledgeStore.get(this@MainActivity, active))
-            hint = "Ei project-er jonno jekono reference note ba tothyo likhe rakho..."
+            hint = "Ei project-er jonno reference note likhe rakho..."
             minLines = 6
             gravity = Gravity.TOP or Gravity.START
         }
@@ -538,9 +596,7 @@ class MainActivity : Activity() {
                     if (UninstallLock.checkPass(this, box.text.toString().trim())) {
                         UninstallLock.setLocked(this, false)
                         addMessage("note", "Uninstall Lock OFF kora hoyeche")
-                    } else {
-                        addMessage("note", "Password vul hoyeche!")
-                    }
+                    } else addMessage("note", "Password vul hoyeche!")
                 }
                 .setNegativeButton("Cancel", null)
                 .show()
@@ -554,9 +610,7 @@ class MainActivity : Activity() {
                     if (p.length >= 4) {
                         UninstallLock.setPass(this, p)
                         addMessage("note", "Uninstall Lock ON hoyeche!")
-                    } else {
-                        addMessage("note", "Password kompokkhe 4 okkhorer hote hobe")
-                    }
+                    } else addMessage("note", "Password kompokkhe 4 okkhorer hote hobe")
                 }
                 .setNegativeButton("Cancel", null)
                 .show()
@@ -565,11 +619,8 @@ class MainActivity : Activity() {
 
     private fun onCamera() {
         stopSpeaking()
-        try {
-            startActivityForResult(Intent(MediaStore.ACTION_IMAGE_CAPTURE), 101)
-        } catch (e: Exception) {
-            addMessage("note", "Camera khola jayni: ${e.message}")
-        }
+        try { startActivityForResult(Intent(MediaStore.ACTION_IMAGE_CAPTURE), 101) }
+        catch (e: Exception) { addMessage("note", "Camera khola jayni: ${e.message}") }
     }
 
     private fun onPickFile() {
@@ -624,10 +675,7 @@ class MainActivity : Activity() {
 
     private fun sendInlineMedia(b64: String, mime: String, tag: String) {
         val key = getKey()
-        if (key.isEmpty()) {
-            askKey()
-            return
-        }
+        if (key.isEmpty()) { askKey(); return }
         val prompt = input.text.toString().trim().ifEmpty {
             if (mime == "application/pdf" || mime.startsWith("text/")) {
                 "এই ফাইলটার মূল বিষয় সহজ বাংলায় সংক্ষেপে বুঝিয়ে বলো।"
@@ -696,10 +744,9 @@ class MainActivity : Activity() {
         }
         if (SpeakerStore.has(this)) {
             val isOn = SpeakerStore.isEnabled(this)
-            val msg = if (isOn) "MyVoice ON ache (shudhu tomar voice-ei Nabo jagbe)." else "MyVoice OFF ache."
             AlertDialog.Builder(this)
                 .setTitle("My Voice")
-                .setMessage(msg)
+                .setMessage(if (isOn) "MyVoice ON ache." else "MyVoice OFF ache.")
                 .setPositiveButton(if (isOn) "OFF koro" else "ON koro") { _, _ ->
                     SpeakerStore.setEnabled(this, !isOn)
                     addMessage("note", if (!isOn) "MyVoice ON" else "MyVoice OFF")
@@ -835,9 +882,7 @@ class MainActivity : Activity() {
         val match = ViewGroup.LayoutParams.MATCH_PARENT
         val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
 
-        rootLayout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
+        rootLayout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
         topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -862,17 +907,13 @@ class MainActivity : Activity() {
 
         val menuBtn = Button(this).apply {
             text = "⚙"
-            setOnClickListener { openSettingsMenu() }
+            setOnClickListener { onSettingsClicked() }
         }
         topBar.addView(menuBtn)
         rootLayout.addView(topBar)
 
-        scroll = ScrollView(this).apply {
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-        }
-        chatContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
+        scroll = ScrollView(this).apply { setPadding(dp(10), dp(6), dp(10), dp(6)) }
+        chatContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(chatContainer)
         rootLayout.addView(scroll, LinearLayout.LayoutParams(match, 0, 1f))
 
@@ -1240,6 +1281,22 @@ class MainActivity : Activity() {
             return
         }
 
+        // Offline Instant Commands & Routines (Zero API Delay)
+        val offline = OfflineCommandHelper.tryHandle(this, text)
+        if (offline != null) {
+            val shouldSpeak = speakReply
+            input.setText("")
+            addMessage("user", text)
+            if (offline.reply.isNotEmpty()) addMessage("ai", offline.reply)
+            if (offline.note.isNotEmpty()) addMessage("note", offline.note)
+            if (shouldSpeak && !offline.silent && offline.reply.isNotEmpty()) {
+                speak(offline.reply)
+            } else {
+                onSpeakFinished()
+            }
+            return
+        }
+
         val key = getKey()
         if (key.isEmpty()) { askKey(); return }
         if (busy) { addMessage("note", "Ager uttor ashche, ektu opekkha koro"); return }
@@ -1535,6 +1592,20 @@ class MainActivity : Activity() {
                 Pair(DeviceStatusHelper.setRingerMode(this, mode), "Ringer: $mode")
             }
             "morning_briefing" -> Pair(MorningBriefingHelper.build(this), "Morning Briefing")
+            "add_expense" -> {
+                val amt = a.optInt("amount", 0)
+                val note = a.optString("note", "Khoroch")
+                if (amt > 0) Pair(ExpenseStore.add(this, amt, note), "Expense: $amt ($note)")
+                else Pair("কত টাকা খরচ হয়েছে বুঝতে পারিনি।", "")
+            }
+            "list_expenses" -> Pair(ExpenseStore.summary(this), "Monthly Expenses")
+            "add_todo" -> {
+                val task = a.optString("task", "").trim()
+                if (task.isNotEmpty()) Pair(TodoStore.add(this, task), "To-Do added")
+                else Pair("কী কাজ যোগ করবো বুঝতে পারিনি।", "")
+            }
+            "list_todos" -> Pair(TodoStore.list(this), "To-Do List")
+            "clear_todos" -> Pair(TodoStore.clear(this), "To-Do Cleared")
             "save_memory" -> {
                 val fact = a.optString("fact", "").trim()
                 if (fact.isNotEmpty()) { MemoryStore.add(this, fact); Pair(reply, "Saved: $fact") }
@@ -1731,6 +1802,11 @@ class MainActivity : Activity() {
             .put(fn("get_battery", "Check phone battery percentage and charging status", JSONObject().put("reply", reply), listOf("reply")))
             .put(fn("set_ringer_mode", "Set phone to silent, vibrate, or normal ring mode", JSONObject().put("mode", JSONObject().put("type", "STRING").put("description", "silent, vibrate, or normal")).put("reply", reply), listOf("mode", "reply")))
             .put(fn("morning_briefing", "Give morning briefing with date, weather, alarms, and notifications", JSONObject().put("reply", reply), listOf("reply")))
+            .put(fn("add_expense", "Add an expense amount and note", JSONObject().put("amount", JSONObject().put("type", "INTEGER")).put("note", JSONObject().put("type", "STRING")).put("reply", reply), listOf("amount", "note", "reply")))
+            .put(fn("list_expenses", "Show this month's total expenses", JSONObject().put("reply", reply), listOf("reply")))
+            .put(fn("add_todo", "Add a task to to-do list", JSONObject().put("task", JSONObject().put("type", "STRING")).put("reply", reply), listOf("task", "reply")))
+            .put(fn("list_todos", "Read to-do list", JSONObject().put("reply", reply), listOf("reply")))
+            .put(fn("clear_todos", "Clear all to-do tasks", JSONObject().put("reply", reply), listOf("reply")))
             .put(fn("save_memory", "Save a fact to memory", JSONObject().put("fact", JSONObject().put("type", "STRING")).put("reply", reply), listOf("fact", "reply")))
             .put(fn("get_weather", "Get weather for a city", JSONObject().put("city", JSONObject().put("type", "STRING")).put("reply", reply), listOf("reply")))
             .put(fn("read_notifications", "Read recent notifications", JSONObject().put("reply", reply), listOf("reply")))
