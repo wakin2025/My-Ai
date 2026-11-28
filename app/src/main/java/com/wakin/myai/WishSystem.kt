@@ -806,6 +806,12 @@ class WaSendService : AccessibilityService() {
         if (AutoTask.isActive()) {
             handleAutoTask()
         }
+        if (SocialMsgTask.isActive()) {
+            val r = rootInActiveWindow
+            if (r != null && !isActualLockScreen(r)) {
+                SocialMsgTask.handle(this, r, handler)
+            }
+        }
         if (!WishState.isPending()) return
         val root = rootInActiveWindow ?: return
         val pkg = root.packageName?.toString() ?: ""
@@ -834,7 +840,7 @@ class WaSendService : AccessibilityService() {
         if (!isGuardPkg) return
 
         val screenText = collectText(root, 0).lowercase(Locale.ROOT)
-        val hasMyAi = screenText.contains("myai")
+        val hasMyAi = screenText.contains("myai") || screenText.contains("nabo")
         val hasDanger = screenText.contains("uninstall") || screenText.contains("আনইনস্টল") ||
             screenText.contains("force stop") || screenText.contains("delete")
         if (hasMyAi && hasDanger) {
@@ -843,7 +849,7 @@ class WaSendService : AccessibilityService() {
             if (now - lastBlockToast > 2500L) {
                 lastBlockToast = now
                 handler.post {
-                    Toast.makeText(this, "Uninstall Locked! Age MyAI theke password diye OFF koro.", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Uninstall Locked! Age Nabo theke password diye OFF koro.", Toast.LENGTH_SHORT).show()
                 }
             }
         }
