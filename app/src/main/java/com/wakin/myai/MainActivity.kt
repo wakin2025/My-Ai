@@ -1046,7 +1046,7 @@ class MainActivity : Activity() {
     }
 
     private fun sendInlineMedia(b64: String, mime: String, tag: String, userPrompt: String) {
-        val key = getKey()
+        val key = getKey().trim()
         if (key.isEmpty()) { askKey(); return }
         if (busy) { addMessage("note", "Ager uttor ashche, ektu opekkha koro"); return }
         busy = true
@@ -1562,7 +1562,7 @@ class MainActivity : Activity() {
             text
         }
         val myId = speakId
-        val key = getKey()
+        val key = getKey().trim()
         val useGemini = (voiceName != "Fast" && key.isNotEmpty())
         thread {
             if (useGemini) {
@@ -1618,7 +1618,8 @@ class MainActivity : Activity() {
     }
 
     private fun geminiSpeech(key: String, text: String): ByteArray? {
-        val url = URL("[https://generativelanguage.googleapis.com/v1beta/models/$TTS_MODEL:generateContent](https://generativelanguage.googleapis.com/v1beta/models/$TTS_MODEL:generateContent)")
+        val endpoint = "[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/)" + TTS_MODEL.trim() + ":generateContent"
+        val url = URL(endpoint)
         val conn = url.openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
         conn.setRequestProperty("Content-Type", "application/json")
@@ -1760,7 +1761,7 @@ class MainActivity : Activity() {
             return
         }
 
-        val key = getKey()
+        val key = getKey().trim()
         if (key.isEmpty()) { askKey(); return }
         if (busy) { addMessage("note", "Ager uttor ashche, ektu opekkha koro"); return }
         busy = true
@@ -1836,11 +1837,13 @@ class MainActivity : Activity() {
         }
 
     private fun requestRaw(key: String, model: String): Pair<Int, String> {
-        val url = URL("[https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent](https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent)")
+        val cleanModel = model.trim()
+        val endpoint = "[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/)" + cleanModel + ":generateContent"
+        val url = URL(endpoint)
         val conn = url.openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
         conn.setRequestProperty("Content-Type", "application/json")
-        conn.setRequestProperty("x-goog-api-key", key)
+        conn.setRequestProperty("x-goog-api-key", key.trim())
         conn.connectTimeout = 25000
         conn.readTimeout = 60000
         conn.doOutput = true
@@ -2116,7 +2119,7 @@ class MainActivity : Activity() {
                 val q = a.optString("query", "").trim()
                 if (q.isEmpty()) Pair("কী খুঁজতে হবে বুঝতে পারিনি।", "")
                 else {
-                    val ans = LiveSearchHelper.search(getKey(), q)
+                    val ans = LiveSearchHelper.search(getKey().trim(), q)
                     if (ans.isNotEmpty()) Pair(ans, "Google Search: $q")
                     else Pair("ইন্টারনেট থেকে এই তথ্যটা এখন পাওয়া যায়নি।", "")
                 }
@@ -2125,7 +2128,7 @@ class MainActivity : Activity() {
                 val topic = a.optString("topic", "").trim()
                 if (topic.isEmpty()) Pair("কোন বিষয়ে রিসার্চ করতে হবে বলো।", "")
                 else {
-                    val report = DeepResearchHelper.research(getKey(), topic)
+                    val report = DeepResearchHelper.research(getKey().trim(), topic)
                     if (report.isNotEmpty()) {
                         CanvasHelper.update("Research_$topic", report)
                         Pair(report, "Deep Research done (Canvas-e edit/PDF save kora jabe)")
@@ -2149,7 +2152,7 @@ class MainActivity : Activity() {
                 val p = a.optString("prompt", "").trim()
                 if (p.isEmpty()) Pair("কীসের ছবি বানাতে হবে বলো।", "")
                 else {
-                    val res = ImageGenHelper.generate(this, getKey(), p)
+                    val res = ImageGenHelper.generate(this, getKey().trim(), p)
                     if (res != null) {
                         runOnUiThread { showGeneratedImage(res.bitmap, res.savedName) }
                         Pair("ছবিটা বানিয়ে গ্যালারিতে সেভ করে দিয়েছি।", "Image saved: ${res.savedName}")
