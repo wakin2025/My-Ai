@@ -18,15 +18,13 @@ import android.text.TextPaint
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Calendar
 
-// ---------------------------------------------------------------
-// 1. Live Google Search (Gemini Search Grounding)
-// ---------------------------------------------------------------
 object LiveSearchHelper {
     private val SEARCH_MODELS = listOf(
         "gemini-2.5-flash",
@@ -76,9 +74,6 @@ object LiveSearchHelper {
     }
 }
 
-// ---------------------------------------------------------------
-// 2. Image Generation & Gallery-te Save
-// ---------------------------------------------------------------
 object ImageGenHelper {
     class ImgResult(val bitmap: Bitmap, val savedName: String)
 
@@ -156,16 +151,13 @@ object ImageGenHelper {
     }
 }
 
-// ---------------------------------------------------------------
-// 3. PDF / TXT File Banano (Downloads/Nabo folder-e save kore)
-// ---------------------------------------------------------------
 object FileGenHelper {
     fun createFile(ctx: Context, rawTitle: String, content: String, format: String): String {
         val safeTitle = rawTitle.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").ifBlank { "Nabo_Doc" }.take(30)
         val isPdf = format.lowercase() == "pdf"
         val ext = if (isPdf) "pdf" else "txt"
         val mime = if (isPdf) "application/pdf" else "text/plain"
-        val fileName = "${safeTitle}_${System.currentTimeMillis() \% 10000}.$ext"
+        val fileName = "${safeTitle}_${System.currentTimeMillis() % 10000}.$ext"
 
         val bytes = if (isPdf) buildPdfBytes(rawTitle, content) else content.toByteArray(Charsets.UTF_8)
 
@@ -252,16 +244,13 @@ object FileGenHelper {
             doc.finishPage(page)
         }
 
-        val out = java.io.ByteArrayOutputStream()
+        val out = ByteArrayOutputStream()
         doc.writeTo(out)
         doc.close()
         return out.toByteArray()
     }
 }
 
-// ---------------------------------------------------------------
-// 4. Google Apps Integration (Calendar, Gmail, Maps)
-// ---------------------------------------------------------------
 object GoogleAppsHelper {
     fun addCalendarEvent(ctx: Context, title: String, hour: Int, minute: Int, daysFromNow: Int) {
         val cal = Calendar.getInstance().apply {
