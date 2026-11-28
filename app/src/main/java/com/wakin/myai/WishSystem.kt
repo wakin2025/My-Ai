@@ -96,8 +96,8 @@ object AutoTask {
         targetPkg = pkg
         text = query
         val now = System.currentTimeMillis()
-        readyAt = now + 2200L
-        until = now + 24_000L
+        readyAt = now + 1800L
+        until = now + 22_000L
         lastClick = 0L
         switchedMusicTab = false
     }
@@ -859,6 +859,12 @@ class WaSendService : AccessibilityService() {
         return sb.toString()
     }
 
+    private fun isAdText(s: String): Boolean {
+        val low = s.lowercase(Locale.ROOT)
+        return low.contains("ad ") || low.startsWith("ad") || low.contains("sponsored") ||
+            low.contains("play now") || low.contains("install") || low.contains("bubble pirate")
+    }
+
     private fun handleAutoTask() {
         val root = rootInActiveWindow ?: return
         val pkg = root.packageName?.toString() ?: ""
@@ -889,17 +895,12 @@ class WaSendService : AccessibilityService() {
                 }
             }
 
-            val isYt = pkg.contains("youtube") || pkg.contains("vanced")
-            val item = if (isYt) {
-                findFirstBigResult(root, 0) ?: findMatchingResult(root, text, 0)
-            } else {
-                findMatchingResult(root, text, 0) ?: findFirstBigResult(root, 0)
-            }
-            if (item != null && item.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            // Video list ashar por shudhu prothom non-ad video-te click kore AutoTask clear kore dey
+            val item = findMatchingResult(root, text, 0) ?: findFirstVideoCandidate(root, 0)
+            if (item != null) {
                 AutoTask.clear()
-                return
+                item.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             }
-            findPlayButtonInScreen(root, 0)?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             return
         }
 
@@ -957,33 +958,18 @@ class WaSendService : AccessibilityService() {
         return null
     }
 
-    private fun findPlayButtonInScreen(n: AccessibilityNodeInfo?, depth: Int): AccessibilityNodeInfo? {
-        if (n == null || depth > 25) return null
-        val desc = (n.contentDescription?.toString() ?: "").lowercase(Locale.ROOT)
-        val txt = (n.text?.toString() ?: "").lowercase(Locale.ROOT)
-        if ((desc == "play" || txt == "play") && n.isVisibleToUser) {
-            val c = clickable(n)
-            if (c != null) return c
-        }
-        for (i in 0 until n.childCount) {
-            val r = findPlayButtonInScreen(n.getChild(i), depth + 1)
-            if (r != null) return r
-        }
-        return null
-    }
-
     private fun findMatchingResult(n: AccessibilityNodeInfo?, query: String, depth: Int): AccessibilityNodeInfo? {
         if (n == null || depth > 25 || query.isBlank()) return null
         val q = query.trim().lowercase(Locale.ROOT)
-        val firstWord = q.split(" ").firstOrNull { it.length >= 3 } ?: q
+        val firstWord = q.split(" ").firstOrNull { it.length >= 2 } ?: q
         if (!n.isEditable && n.isVisibleToUser) {
             val rect = Rect()
             n.getBoundsInScreen(rect)
-            if (rect.top > 240 && rect.bottom < 1750) {
+            if (rect.top > 300 && rect.bottom < 1750) {
                 val t = (n.text?.toString() ?: "").lowercase(Locale.ROOT)
                 val d = (n.contentDescription?.toString() ?: "").lowercase(Locale.ROOT)
                 if ((t.contains(firstWord) || d.contains(firstWord)) &&
-                    !d.contains("ad ") && !d.contains("sponsored")
+                    !isAdText(t) && !isAdText(d)
                 ) {
                     val c = clickable(n)
                     if (c != null && !c.isEditable) return c
@@ -997,20 +983,22 @@ class WaSendService : AccessibilityService() {
         return null
     }
 
-    private fun findFirstBigResult(n: AccessibilityNodeInfo?, depth: Int): AccessibilityNodeInfo? {
+    private fun findFirstVideoCandidate(n: AccessibilityNodeInfo?, depth: Int): AccessibilityNodeInfo? {
         if (n == null || depth > 25) return null
-        if (n.isClickable && n.isVisibleToUser && !n.isEditable) {
+        if (n.isVisibleToUser && !n.isEditable) {
             val rect = Rect()
             n.getBoundsInScreen(rect)
-            val desc = (n.contentDescription?.toString() ?: "").lowercase(Locale.ROOT)
-            if (rect.top > 180 && rect.bottom < 1750 && rect.height() > 130 && rect.width() > 320) {
-                if (!desc.contains("ad ") && !desc.contains("sponsored")) {
-                    return n
-                }
+            val desc = (n.contentDescription?.toString() ?: "")
+            val txt = (n.text?.toString() ?: "")
+            if (rect.top in 320..1200 && rect.width() > 350 && rect.height() > 110 &&
+                !isAdText(desc) && !isAdText(txt)
+            ) {
+                val c = clickable(n)
+                if (c != null && !c.isEditable) return c
             }
         }
         for (i in 0 until n.childCount) {
-            val r = findFirstBigResult(n.getChild(i), depth + 1)
+            val r = findFirstVideoCandidate(n.getChild(i), depth + 1)
             if (r != null) return r
         }
         return null
@@ -1082,7 +1070,6 @@ class WaSendService : AccessibilityService() {
         val now = System.currentTimeMillis()
         if (now < PinTyper.waitBoxUntil) return
 
-        // Face lock thakle age "Use password" button-e click kore keyboard ashar jonno 1.2s wait kore
         if (now - PinTyper.lastUsePassClick > 2000L) {
             val usePass = findUsePasswordButton(root, 0)
             if (usePass != null) {
@@ -1093,7 +1080,6 @@ class WaSendService : AccessibilityService() {
             }
         }
 
-        // Editable password/PIN box thakle shorashori ACTION_SET_TEXT diye boshiye dey (Ridmik keyboard-er jhamela charai)
         val editBox = findEditable(root, 0)
         if (editBox != null) {
             PinTyper.typing = true
@@ -1107,7 +1093,6 @@ class WaSendService : AccessibilityService() {
             return
         }
 
-        // Number keypad thakle ekta ekta kore digit chapbe
         for (d in pin.toSet()) {
             if (findKey(root, d, 0) == null) {
                 PinTyper.seen = describe(root)
