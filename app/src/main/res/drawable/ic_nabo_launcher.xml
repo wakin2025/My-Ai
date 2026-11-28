@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Modern Gradient Background -->
+    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="0"
+                android:startY="0"
+                android:endX="108"
+                android:endY="108"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#0F172A" />
+                <item android:offset="0.5" android:color="#1D4ED8" />
+                <item android:offset="1.0" android:color="#7C3AED" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Soft Glow Circle -->
+    <path
+        android:pathData="M54,54 m-38,0 a38,38 0 1,0 76,0 a38,38 0 1,0 -76,0"
+        android:fillColor="#22FFFFFF" />
+
+    <!-- Bold Stylized "N" -->
+    <path
+        android:pathData="M28,80 L28,28 L40,28 L68,65 L68,28 L80,28 L80,80 L68,80 L40,43 L40,80 Z"
+        android:fillColor="#FFFFFF" />
+
+    <!-- AI Sparkle Star -->
+    <path
+        android:pathData="M86,14 L88.5,19.5 L94,22 L88.5,24.5 L86,30 L83.5,24.5 L78,22 L83.5,19.5 Z"
+        android:fillColor="#38BDF8" />
+</vector>
