@@ -70,7 +70,7 @@ class MainActivity : Activity() {
     )
 
     private val SYSTEM = "তুমি নাবো, ওয়াকিনের ব্যক্তিগত এআই সহকারী। তোমার নাম নাবো। " +
-        "সাধারণ কথায় উত্তর খুব ছোট (১-২ লাইন), মিষ্টি আর সহজ রাখো। তবে ইউজার যদি কোনো ইমেইল, গল্প, চিঠি, অনুবাদ, রিপোর্ট বা প্রোগ্রামিং কোড লিখতে বলে, তাহলে সম্পূর্ণ ও সুন্দরভাবে লিখে দাও। " +
+        "সাধারণ কথায় উত্তর খুব ছোট (১-২ লাইন), মিষ্টি আর সহজ রাখো। তবে ইউজার যদি কোনো পড়াশোনার প্রশ্ন, অঙ্ক, ছবি থেকে নির্দিষ্ট প্রশ্নের সমাধান, ইমেইল, গল্প, চিঠি, অনুবাদ, রিপোর্ট বা প্রোগ্রামিং কোড চায়, তাহলে সম্পূর্ণ, পরিষ্কার ও ধাপে ধাপে সুন্দরভাবে বুঝিয়ে লিখে দাও। " +
         "সাধারণ কথার উত্তর জোরে পড়া হবে, তাই সেখানে স্টার (*) বা ইমোজি ব্যবহার করবে না। " +
         "ইউজার বাংলায় কথা বললে খাঁটি বাংলা অক্ষরে উত্তর দাও (বাংলিশে নয়), আর ইংরেজিতে কথা বললে বা ইংরেজি চাইলে সুন্দর ইংরেজিতে উত্তর দাও।"
 
@@ -134,6 +134,10 @@ class MainActivity : Activity() {
     private lateinit var rootLayout: LinearLayout
     private lateinit var topBar: LinearLayout
     private lateinit var bottomWrapper: LinearLayout
+    private lateinit var attachBar: LinearLayout
+    private lateinit var attachThumb: ImageView
+    private lateinit var attachLabel: TextView
+    private lateinit var attachClearBtn: TextView
     private lateinit var inputPill: LinearLayout
     private lateinit var titleView: TextView
     private lateinit var statusLine: TextView
@@ -147,6 +151,10 @@ class MainActivity : Activity() {
     private lateinit var scroll: ScrollView
     private lateinit var input: EditText
     private var typingView: View? = null
+
+    private var pendingMediaB64: String? = null
+    private var pendingMediaMime: String? = null
+    private var pendingMediaTag: String? = null
 
     private var history = JSONArray()
     private val uiMessages = ArrayList<ChatHistoryStore.UiMsg>()
@@ -228,6 +236,52 @@ class MainActivity : Activity() {
         val saved = ChatHistoryStore.loadUi(this)
         uiMessages.clear()
         uiMessages.addAll(saved)
+    }
+
+    private fun saveHistorySafe() {
+        val clean = JSONArray()
+        for (i in 0 until history.length()) {
+            val msg = history.optJSONObject(i) ?: continue
+            val parts = msg.optJSONArray("parts") ?: continue
+            val newParts = JSONArray()
+            for (j in 0 until parts.length()) {
+                val p = parts.optJSONObject(j) ?: continue
+                if (p.has("text")) {
+                    newParts.put(JSONObject().put("text", p.optString("text")))
+                }
+            }
+            if (newParts.length() > 0) {
+                clean.put(JSONObject().put("role", msg.optString("role")).put("parts", newParts))
+            }
+        }
+        ChatHistoryStore.saveApiHistory(this, clean)
+    }
+
+    private fun setPendingAttachment(b64: String, mime: String, tag: String, thumb: Bitmap?) {
+        pendingMediaB64 = b64
+        pendingMediaMime = mime
+        pendingMediaTag = tag
+        if (thumb != null) {
+            attachThumb.setImageBitmap(thumb)
+            attachThumb.visibility = View.VISIBLE
+        } else {
+            attachThumb.setImageDrawable(null)
+            attachThumb.visibility = View.GONE
+        }
+        attachLabel.text = "$tag অ্যাটাচ হয়েছে — প্রশ্ন লিখে বা বলে Send করো"
+        attachBar.visibility = View.VISIBLE
+        input.hint = "কোন প্রশ্নে সমস্যা লেখো (যেমন: ২ নং এর ii)..."
+        input.requestFocus()
+    }
+
+    private fun clearPendingAttachment() {
+        pendingMediaB64 = null
+        pendingMediaMime = null
+        pendingMediaTag = null
+        attachThumb.setImageDrawable(null)
+        attachThumb.visibility = View.GONE
+        attachBar.visibility = View.GONE
+        input.hint = "নাবো-কে কিছু বলো..."
     }
 
     private fun showTypingIndicator(show: Boolean) {
@@ -506,6 +560,25 @@ class MainActivity : Activity() {
         stylePillBtn(newBtn, headerBtnBg, headerBtnTxt, 16)
         stylePillBtn(menuBtn, headerBtnBg, headerBtnTxt, 16)
 
+        attachBar.background = GradientDrawable().apply {
+            cornerRadius = dp(16).toFloat()
+            setColor(
+                when {
+                    hasBg -> Color.parseColor("#CC1A202C")
+                    dark -> Color.parseColor("#1E2430")
+                    else -> Color.WHITE
+                }
+            )
+            setStroke(dp(1), if (uiDark) Color.parseColor("#5538BDF8") else Color.parseColor("#93C5FD"))
+        }
+        attachLabel.setTextColor(if (uiDark) Color.parseColor("#E2E8F0") else Color.parseColor("#1E293B"))
+        stylePillBtn(
+            attachClearBtn,
+            if (uiDark) Color.parseColor("#334155") else Color.parseColor("#E2E8F0"),
+            if (uiDark) Color.WHITE else Color.parseColor("#0F172A"),
+            15
+        )
+
         inputPill.background = GradientDrawable().apply {
             cornerRadius = dp(26).toFloat()
             setColor(
@@ -518,7 +591,7 @@ class MainActivity : Activity() {
             setStroke(dp(1), if (uiDark) Color.parseColor("#44CBD5E1") else Color.parseColor("#CBD5E1"))
         }
         input.setTextColor(if (uiDark) Color.WHITE else Color.parseColor("#0F172A"))
-        input.setHintTextColor(if (uiDark) Color.parseColor("#94A3B8") else Color.parseColor("#94A3B8"))
+        input.setHintTextColor(Color.parseColor("#94A3B8"))
 
         val iconBg = if (uiDark) Color.parseColor("#283040") else Color.parseColor("#E2E8F0")
         val iconTxt = if (uiDark) Color.WHITE else Color.parseColor("#0F172A")
@@ -572,6 +645,7 @@ class MainActivity : Activity() {
 
     private fun onNewChat() {
         stopSpeaking()
+        clearPendingAttachment()
         history = JSONArray()
         uiMessages.clear()
         ChatHistoryStore.clearAll(this)
@@ -924,9 +998,9 @@ class MainActivity : Activity() {
             @Suppress("DEPRECATION")
             val bmp = data?.extras?.get("data") as? Bitmap ?: return
             val baos = ByteArrayOutputStream()
-            bmp.compress(Bitmap.CompressFormat.JPEG, 85, baos)
+            bmp.compress(Bitmap.CompressFormat.JPEG, 92, baos)
             val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
-            sendInlineMedia(b64, "image/jpeg", "[Chhobi]")
+            setPendingAttachment(b64, "image/jpeg", "[ক্যামেরা ছবি]", bmp)
         } else if (requestCode == 102 && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
             handlePickedFile(uri)
@@ -957,66 +1031,102 @@ class MainActivity : Activity() {
                 if (bytes.size > 12 * 1024 * 1024) throw Exception("File 12MB er beshi boro")
                 val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
                 val tag = when {
-                    mime.startsWith("image/") -> "[Gallery Chhobi]"
-                    mime == "application/pdf" -> "[PDF File]"
-                    else -> "[Document]"
+                    mime.startsWith("image/") -> "[গ্যালারি ছবি]"
+                    mime == "application/pdf" -> "[PDF ফাইল]"
+                    else -> "[ডকুমেন্ট]"
                 }
-                runOnUiThread { sendInlineMedia(b64, mime, tag) }
+                val thumb = if (mime.startsWith("image/")) {
+                    try { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) } catch (e: Exception) { null }
+                } else null
+                runOnUiThread { setPendingAttachment(b64, mime, tag, thumb) }
             } catch (e: Exception) {
                 runOnUiThread { addMessage("note", "File error: ${e.message}") }
             }
         }
     }
 
-    private fun sendInlineMedia(b64: String, mime: String, tag: String) {
+    private fun sendInlineMedia(b64: String, mime: String, tag: String, userPrompt: String) {
         val key = getKey()
         if (key.isEmpty()) { askKey(); return }
-        val prompt = input.text.toString().trim().ifEmpty {
+        if (busy) { addMessage("note", "Ager uttor ashche, ektu opekkha koro"); return }
+        busy = true
+        val shouldSpeak = speakReply
+
+        val prompt = userPrompt.trim().ifEmpty {
             if (mime == "application/pdf" || mime.startsWith("text/")) {
-                "এই ফাইলটার মূল বিষয় সহজ বাংলায় সংক্ষেপে বুঝিয়ে বলো।"
+                "এই ফাইলটার মূল বিষয় সহজ বাংলায় বুঝিয়ে বলো।"
             } else {
-                "এই ছবিতে কী আছে তা সহজ বাংলায় ১-২ লাইনে বলো।"
+                "এই ছবিতে কী আছে তা সহজ বাংলায় বুঝিয়ে বলো।"
             }
         }
         input.setText("")
         addMessage("user", "$tag $prompt")
         showTypingIndicator(true)
-        speakReply = true
+
+        val parts = JSONArray()
+            .put(JSONObject().put("text", prompt))
+            .put(JSONObject().put("inline_data", JSONObject().put("mime_type", mime).put("data", b64)))
+        val userMsg = JSONObject().put("role", "user").put("parts", parts)
+        history.put(userMsg)
 
         thread {
             try {
-                val url = URL("https://generativelanguage.googleapis.com/v1beta/models/${MODELS[0]}:generateContent")
-                val conn = url.openConnection() as HttpURLConnection
-                conn.requestMethod = "POST"
-                conn.setRequestProperty("Content-Type", "application/json")
-                conn.setRequestProperty("x-goog-api-key", key)
-                conn.connectTimeout = 20000
-                conn.readTimeout = 50000
-                conn.doOutput = true
+                var lastErr = "Kono model-e uttor pawa jayni"
+                var finalReply: Reply? = null
+                for (model in THINK_MODELS) {
+                    try {
+                        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
+                        val conn = url.openConnection() as HttpURLConnection
+                        conn.requestMethod = "POST"
+                        conn.setRequestProperty("Content-Type", "application/json")
+                        conn.setRequestProperty("x-goog-api-key", key)
+                        conn.connectTimeout = 25000
+                        conn.readTimeout = 60000
+                        conn.doOutput = true
 
-                val parts = JSONArray()
-                    .put(JSONObject().put("text", prompt))
-                    .put(JSONObject().put("inline_data", JSONObject().put("mime_type", mime).put("data", b64)))
-                val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", parts)))
-                conn.outputStream.use { it.write(body.toString().toByteArray()) }
+                        val body = JSONObject()
+                            .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemText()))))
+                            .put("contents", history)
+                        conn.outputStream.use { it.write(body.toString().toByteArray()) }
 
-                val code = conn.responseCode
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val resp = stream?.bufferedReader()?.use { it.readText() } ?: ""
-                if (code !in 200..299) throw Exception("HTTP $code")
-                val reply = parseReply(resp)
-                CanvasHelper.update("File_Analysis", reply.text)
+                        val code = conn.responseCode
+                        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                        val resp = stream?.bufferedReader()?.use { it.readText() } ?: ""
+                        if (code in 200..299) {
+                            finalReply = parseReply(resp)
+                            break
+                        }
+                        lastErr = "HTTP $code ($model)"
+                        if (code == 404) continue
+                        if (code !in listOf(429, 500, 503, 504)) throw Exception(lastErr)
+                    } catch (e: java.io.IOException) {
+                        lastErr = "Internet-er shomossha, abar try koro"
+                    }
+                }
+                val reply = finalReply ?: throw Exception(lastErr)
+                if (reply.text.isNotEmpty()) {
+                    history.put(message("model", reply.text))
+                }
+                saveHistorySafe()
+                CanvasHelper.update("Study_Solution", reply.text)
                 runOnUiThread {
                     showTypingIndicator(false)
                     addMessage("ai", reply.text)
-                    speak(reply.text)
+                    if (shouldSpeak && !reply.silent && reply.text.isNotEmpty()) {
+                        speak(reply.text)
+                    } else {
+                        onSpeakFinished()
+                    }
                 }
             } catch (e: Exception) {
+                removeFromHistory(userMsg)
                 runOnUiThread {
                     showTypingIndicator(false)
                     stopSpeaking()
                     addMessage("note", "Network/Error: ${e.message}")
                 }
+            } finally {
+                busy = false
             }
         }
     }
@@ -1258,6 +1368,36 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(10), dp(6), dp(10), dp(10))
         }
+
+        // Pending Attachment Preview Bar
+        attachBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            visibility = View.GONE
+        }
+        attachThumb = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            visibility = View.GONE
+        }
+        attachBar.addView(attachThumb, LinearLayout.LayoutParams(dp(42), dp(42)).apply { setMargins(0, 0, dp(10), 0) })
+
+        attachLabel = TextView(this).apply {
+            textSize = 13f
+            maxLines = 2
+        }
+        attachBar.addView(attachLabel, LinearLayout.LayoutParams(0, wrap, 1f))
+
+        attachClearBtn = makeActionBtn("✕", 14f) { clearPendingAttachment() }.apply {
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+        }
+        attachBar.addView(attachClearBtn, LinearLayout.LayoutParams(dp(30), dp(30)).apply { setMargins(dp(6), 0, 0, 0) })
+
+        bottomWrapper.addView(
+            attachBar,
+            LinearLayout.LayoutParams(match, wrap).apply { setMargins(0, 0, 0, dp(6)) }
+        )
+
         inputPill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1587,7 +1727,17 @@ class MainActivity : Activity() {
 
     private fun sendMessage() {
         val text = input.text.toString().trim()
-        if (text.isEmpty()) return
+        val hasPending = pendingMediaB64 != null
+        if (text.isEmpty() && !hasPending) return
+
+        if (hasPending) {
+            val b64 = pendingMediaB64!!
+            val mime = pendingMediaMime ?: "image/jpeg"
+            val tag = pendingMediaTag ?: "[ছবি]"
+            clearPendingAttachment()
+            sendInlineMedia(b64, mime, tag, text)
+            return
+        }
 
         val lower = text.lowercase(Locale.ROOT)
         val stopWords = listOf("বন্ধ করো", "চুপ করো", "ঘুমাও", "থামো", "bondho koro", "chup koro", "ghumao", "stop listening", "bye")
@@ -1646,7 +1796,7 @@ class MainActivity : Activity() {
                 if (reply.text.isNotEmpty()) {
                     history.put(message("model", reply.text))
                 }
-                ChatHistoryStore.saveApiHistory(this, history)
+                saveHistorySafe()
                 if (reply.text.length > 150) {
                     CanvasHelper.update("Nabo_Note", reply.text)
                 }
