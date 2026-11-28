@@ -273,53 +273,7 @@ class MainActivity : Activity() {
         input.hint = "কোন প্রশ্নে সমস্যা লেখো (যেমন: ২ নং এর ii)..."
         input.requestFocus()
     }
-private fun callGemini(key: String): Reply {
-        var lastError = "Kono model-e uttor pawa jayni"
-        val list = if (thinkMode) THINK_MODELS else MODELS
-        for (model in list) {
-            for (attempt in 1..2) {
-                val result = request(key, model)
-                val code = result.first
-                val resp = result.second
-                if (code in 200..299) return parseReply(resp)
 
-                lastError = "HTTP $code ($model): " + resp.take(150)
-                if (code == 404) break
-                if (code !in listOf(-1, 429, 500, 503, 504)) throw Exception(lastError)
-                if (attempt == 1) Thread.sleep(1500)
-            }
-        }
-        throw Exception(lastError)
-    }
-
-    private fun request(key: String, model: String): Pair<Int, String> =
-        try {
-            requestRaw(key, model)
-        } catch (e: java.io.IOException) {
-            Pair(-1, e.javaClass.simpleName + ": " + (e.message ?: "connection error"))
-        }
-
-    private fun requestRaw(key: String, model: String): Pair<Int, String> {
-        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
-        val conn = url.openConnection() as HttpURLConnection
-        conn.requestMethod = "POST"
-        conn.setRequestProperty("Content-Type", "application/json")
-        conn.setRequestProperty("x-goog-api-key", key)
-        conn.connectTimeout = 25000
-        conn.readTimeout = 60000
-        conn.doOutput = true
-
-        val body = JSONObject()
-            .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemText()))))
-            .put("tools", tools())
-            .put("contents", history)
-        conn.outputStream.use { it.write(body.toString().toByteArray()) }
-
-        val code = conn.responseCode
-        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val resp = stream?.bufferedReader()?.use { it.readText() } ?: ""
-        return Pair(code, resp)
-    }
     private fun clearPendingAttachment() {
         pendingMediaB64 = null
         pendingMediaMime = null
@@ -637,7 +591,7 @@ private fun callGemini(key: String): Reply {
             setStroke(dp(1), if (uiDark) Color.parseColor("#44CBD5E1") else Color.parseColor("#CBD5E1"))
         }
         input.setTextColor(if (uiDark) Color.WHITE else Color.parseColor("#0F172A"))
-        input.setHintTextColor(Color.parseColor("#94A3B8"))
+        input.setHintTextColor(if (uiDark) Color.parseColor("#94A3B8") else Color.parseColor("#94A3B8"))
 
         val iconBg = if (uiDark) Color.parseColor("#283040") else Color.parseColor("#E2E8F0")
         val iconTxt = if (uiDark) Color.WHITE else Color.parseColor("#0F172A")
@@ -1120,34 +1074,16 @@ private fun callGemini(key: String): Reply {
                 var lastErr = "Kono model-e uttor pawa jayni"
                 var finalReply: Reply? = null
                 for (model in THINK_MODELS) {
-                    try {
-                        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
-                        val conn = url.openConnection() as HttpURLConnection
-                        conn.requestMethod = "POST"
-                        conn.setRequestProperty("Content-Type", "application/json")
-                        conn.setRequestProperty("x-goog-api-key", key)
-                        conn.connectTimeout = 25000
-                        conn.readTimeout = 60000
-                        conn.doOutput = true
-
-                        val body = JSONObject()
-                            .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemText()))))
-                            .put("contents", history)
-                        conn.outputStream.use { it.write(body.toString().toByteArray()) }
-
-                        val code = conn.responseCode
-                        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                        val resp = stream?.bufferedReader()?.use { it.readText() } ?: ""
-                        if (code in 200..299) {
-                            finalReply = parseReply(resp)
-                            break
-                        }
-                        lastErr = "HTTP $code ($model)"
-                        if (code == 404) continue
-                        if (code !in listOf(429, 500, 503, 504)) throw Exception(lastErr)
-                    } catch (e: java.io.IOException) {
-                        lastErr = "Internet-er shomossha, abar try koro"
+                    val result = request(key, model)
+                    val code = result.first
+                    val resp = result.second
+                    if (code in 200..299) {
+                        finalReply = parseReply(resp)
+                        break
                     }
+                    lastErr = "HTTP $code ($model): " + resp.take(150)
+                    if (code == 404) continue
+                    if (code !in listOf(-1, 429, 500, 503, 504)) throw Exception(lastErr)
                 }
                 val reply = finalReply ?: throw Exception(lastErr)
                 if (reply.text.isNotEmpty()) {
@@ -1169,7 +1105,7 @@ private fun callGemini(key: String): Reply {
                 runOnUiThread {
                     showTypingIndicator(false)
                     stopSpeaking()
-                    addMessage("note", "Network/Error: ${e.message}")
+                    addMessage("note", "Error: ${e.message}")
                 }
             } finally {
                 busy = false
@@ -1415,7 +1351,6 @@ private fun callGemini(key: String): Reply {
             setPadding(dp(10), dp(6), dp(10), dp(10))
         }
 
-        // Pending Attachment Preview Bar
         attachBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1861,7 +1796,7 @@ private fun callGemini(key: String): Reply {
                 runOnUiThread {
                     showTypingIndicator(false)
                     stopSpeaking()
-                    addMessage("note", "Network/Error: ${e.message}")
+                    addMessage("note", "Error: ${e.message}")
                     if (continuousMode && inForeground) {
                         handler.postDelayed({
                             if (continuousMode && inForeground && !busy && !listening) startListening()
@@ -1885,20 +1820,20 @@ private fun callGemini(key: String): Reply {
                 if (code in 200..299) return parseReply(resp)
 
                 lastError = "HTTP $code ($model): " + resp.take(150)
-                if (code == -1) {
-                    if (attempt == 1) { Thread.sleep(1500); continue }
-                    throw Exception("Internet-er shomossha, abar try koro")
-                }
                 if (code == 404) break
-                if (code !in listOf(429, 500, 503, 504)) throw Exception(lastError)
-                if (attempt == 1) Thread.sleep(2000)
+                if (code !in listOf(-1, 429, 500, 503, 504)) throw Exception(lastError)
+                if (attempt == 1) Thread.sleep(1500)
             }
         }
         throw Exception(lastError)
     }
 
     private fun request(key: String, model: String): Pair<Int, String> =
-        try { requestRaw(key, model) } catch (e: java.io.IOException) { Pair(-1, e.message ?: "internet shomossha") }
+        try {
+            requestRaw(key, model)
+        } catch (e: java.io.IOException) {
+            Pair(-1, e.javaClass.simpleName + ": " + (e.message ?: "connection error"))
+        }
 
     private fun requestRaw(key: String, model: String): Pair<Int, String> {
         val url = URL("[https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent](https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent)")
@@ -1906,8 +1841,8 @@ private fun callGemini(key: String): Reply {
         conn.requestMethod = "POST"
         conn.setRequestProperty("Content-Type", "application/json")
         conn.setRequestProperty("x-goog-api-key", key)
-        conn.connectTimeout = 20000
-        conn.readTimeout = 45000
+        conn.connectTimeout = 25000
+        conn.readTimeout = 60000
         conn.doOutput = true
 
         val body = JSONObject()
