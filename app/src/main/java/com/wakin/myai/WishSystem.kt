@@ -97,7 +97,7 @@ object AutoTask {
         text = query
         val now = System.currentTimeMillis()
         readyAt = now + 1800L
-        until = now + 22_000L
+        until = now + 24_000L
         lastClick = 0L
         switchedMusicTab = false
     }
@@ -107,7 +107,7 @@ object AutoTask {
         targetPkg = pkg
         text = query
         readyAt = 0L
-        until = System.currentTimeMillis() + 25_000L
+        until = System.currentTimeMillis() + 26_000L
         lastClick = 0L
         switchedMusicTab = false
     }
@@ -869,6 +869,7 @@ class WaSendService : AccessibilityService() {
         val root = rootInActiveWindow ?: return
         val pkg = root.packageName?.toString() ?: ""
         if (pkg.isEmpty() || pkg == packageName) return
+        if (isActualLockScreen(root)) return
 
         val mode = AutoTask.mode
         val text = AutoTask.text
@@ -895,7 +896,6 @@ class WaSendService : AccessibilityService() {
                 }
             }
 
-            // Video list ashar por shudhu prothom non-ad video-te click kore AutoTask clear kore dey
             val item = findMatchingResult(root, text, 0) ?: findFirstVideoCandidate(root, 0)
             if (item != null) {
                 AutoTask.clear()
@@ -1060,12 +1060,41 @@ class WaSendService : AccessibilityService() {
         return null
     }
 
+    // Shudhu sotti-i lock screen ba PIN prompt thakle true return kore; normal unlocked app-e false
+    private fun isActualLockScreen(root: AccessibilityNodeInfo): Boolean {
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        if (km.isKeyguardLocked) return true
+        if (findUsePasswordButton(root, 0) != null) return true
+        if (hasPinKeypad(root, 0)) return true
+        val txt = collectText(root, 0).lowercase(Locale.ROOT)
+        return txt.contains("enter privacy password") || txt.contains("app lock") ||
+            txt.contains("verify face") || txt.contains("unlock with")
+    }
+
+    private fun hasPinKeypad(n: AccessibilityNodeInfo?, depth: Int): Boolean {
+        if (n == null || depth > 25) return false
+        val label = (n.text?.toString() ?: n.contentDescription?.toString() ?: "").trim()
+        if (label == "1" || label == "2" || label == "5" || label == "9") {
+            if (clickable(n) != null) return true
+        }
+        for (i in 0 until n.childCount) {
+            if (hasPinKeypad(n.getChild(i), depth + 1)) return true
+        }
+        return false
+    }
+
     private fun tryTypePin() {
         val pin = if (PinTyper.mode == "app") PinStore.getApp(this) else PinStore.getScreen(this)
         if (pin.isNullOrEmpty()) return
         val root = rootInActiveWindow ?: return
         val pkg = root.packageName?.toString() ?: ""
         if (pkg.startsWith("com.whatsapp") || pkg == packageName) return
+
+        // App-ta locked na hole (normal khola thakle) PIN bosha be na
+        if (!isActualLockScreen(root)) {
+            PinTyper.disarm()
+            return
+        }
 
         val now = System.currentTimeMillis()
         if (now < PinTyper.waitBoxUntil) return
