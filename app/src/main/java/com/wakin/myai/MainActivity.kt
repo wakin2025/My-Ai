@@ -4,7 +4,6 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.KeyguardManager
-import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -15,7 +14,6 @@ import android.media.AudioManager
 import android.media.AudioTrack
 import android.media.MediaPlayer
 import android.media.ToneGenerator
-import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -88,8 +86,8 @@ class MainActivity : Activity() {
             "kauke call dite bolle make_call, torch jwalate/bondho korte bolle toggle_torch, " +
             "volume barate/komate bolle set_volume, kichu mone rakhte bolle save_memory, " +
             "abohawa jante chaile get_weather, ar ki message ba notification ashche porhte bolle read_notifications call koro. " +
-            "play_song call korar shomoy user jei gaan-er kotha boleche (jemon 'panchi banu urti firu', 'Choo Lo', 'Moho'), " +
-            "OBOSHOI exact oi gaan-er naam-tai song parameter-e dibe — ager kono gaan (jemon 'Aadat') nijer theke boshiye dibe na! " +
+            "play_song call korar shomoy user jei gaan-er kotha boleche (jemon 'panchi banu urti firu', 'Choo Lo', 'Moho', 'Aadat'), " +
+            "OBOSHOI exact oi gaan-er naam-tai song parameter-e dibe — ager kono gaan nijer theke boshiye dibe na! " +
             "Voice-to-text-e shudhu chhoto banan vul thakle shudhrabe: 'মোহ' / 'মোহো' / 'moh' / 'more' -> 'Moho', " +
             "'প্লেট' / 'plate' -> 'PLAYit', 'চলো' -> 'Choo Lo', 'কে ছাড়িয়া' -> 'Kesariya'."
     }
@@ -183,7 +181,7 @@ class MainActivity : Activity() {
                 if (continuousMode && inForeground && !busy && !listening) {
                     startListening()
                 }
-            }, 500)
+            }, 400)
         } else if (wakeMode && !continuousMode) {
             handler.postDelayed({ finishWake() }, 600)
         }
@@ -727,18 +725,25 @@ class MainActivity : Activity() {
         recognizer = r
         r.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
+                listening = true
                 micBtn.text = "Stop"
             }
 
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
+            override fun onEndOfSpeech() {
+                listening = false
+            }
 
             override fun onError(error: Int) {
                 listening = false
                 if (continuousMode && inForeground && !busy) {
-                    val delay = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1200L else 500L
+                    val delay = when (error) {
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 1500L
+                        SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 300L
+                        else -> 800L
+                    }
                     handler.postDelayed({
                         if (continuousMode && inForeground && !busy && !listening) {
                             startListening()
@@ -763,7 +768,7 @@ class MainActivity : Activity() {
                         if (continuousMode && inForeground && !busy && !listening) {
                             startListening()
                         }
-                    }, 400)
+                    }, 350)
                 } else {
                     micBtn.text = "Mic"
                 }
@@ -777,9 +782,9 @@ class MainActivity : Activity() {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 10000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 7000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 7000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 12000L)
         }
         listening = true
         micBtn.text = "Stop"
