@@ -14,6 +14,7 @@ import android.media.AudioManager
 import android.media.AudioTrack
 import android.media.MediaPlayer
 import android.media.ToneGenerator
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -31,6 +32,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -56,7 +58,8 @@ class MainActivity : Activity() {
     )
 
     private val SYSTEM = "তুমি নাবো, ওয়াকিনের ব্যক্তিগত এআই সহকারী। তোমার নাম নাবো। " +
-        "উত্তর খুব ছোট (১-২ লাইন), মিষ্টি আর সহজ রাখো। উত্তর জোরে পড়া হবে, তাই স্টার (*), মার্কডাউন বা ইমোজি ব্যবহার করবে না। " +
+        "সাধারণ কথায় উত্তর খুব ছোট (১-২ লাইন), মিষ্টি আর সহজ রাখো। তবে ইউজার যদি কোনো ইমেইল, গল্প, চিঠি, অনুবাদ, রিপোর্ট বা প্রোগ্রামিং কোড লিখতে বলে, তাহলে সম্পূর্ণ ও সুন্দরভাবে লিখে দাও। " +
+        "সাধারণ কথার উত্তর জোরে পড়া হবে, তাই সেখানে স্টার (*) বা ইমোজি ব্যবহার করবে না। " +
         "ইউজার বাংলায় কথা বললে খাঁটি বাংলা অক্ষরে উত্তর দাও (বাংলিশে নয়), আর ইংরেজিতে কথা বললে বা ইংরেজি চাইলে সুন্দর ইংরেজিতে উত্তর দাও।"
 
     private class Reply(val text: String, val note: String, val silent: Boolean = false)
@@ -86,6 +89,11 @@ class MainActivity : Activity() {
             "kauke call dite bolle make_call, torch jwalate/bondho korte bolle toggle_torch, " +
             "volume barate/komate bolle set_volume, kichu mone rakhte bolle save_memory, " +
             "abohawa jante chaile get_weather, ar ki message ba notification ashche porhte bolle read_notifications call koro. " +
+            "Notun live khobor, cricket score, bajar dor ba internet-er live tothyo jante chaile web_search call koro. " +
+            "Notun chhobi / logo / art banate bolle generate_image call koro (English-e detailed prompt dao). " +
+            "PDF ba TXT file baniye save korte bolle create_file call koro (puro lekha content-e dao). " +
+            "Google Calendar-e event add korte add_calendar_event, Gmail-e email likhte compose_email, " +
+            "ar Google Maps-e rasta ba jayga dekhte maps_navigate call koro. " +
             "play_song call korar shomoy user jei gaan-er kotha boleche (jemon 'panchi banu urti firu', 'Choo Lo', 'Moho', 'Aadat'), " +
             "OBOSHOI exact oi gaan-er naam-tai song parameter-e dibe — ager kono gaan nijer theke boshiye dibe na! " +
             "Voice-to-text-e shudhu chhoto banan vul thakle shudhrabe: 'মোহ' / 'মোহো' / 'moh' / 'more' -> 'Moho', " +
@@ -265,6 +273,20 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun onPickFile() {
+        stopSpeaking()
+        try {
+            val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "application/pdf", "text/*"))
+            }
+            startActivityForResult(i, 102)
+        } catch (e: Exception) {
+            append("(File picker khola jayni: ${e.message})\n\n")
+        }
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -274,21 +296,50 @@ class MainActivity : Activity() {
             val baos = ByteArrayOutputStream()
             bmp.compress(Bitmap.CompressFormat.JPEG, 85, baos)
             val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
-            sendImageMessage(b64)
+            sendInlineMedia(b64, "image/jpeg", "[Chhobi]")
+        } else if (requestCode == 102 && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            handlePickedFile(uri)
         }
     }
 
-    private fun sendImageMessage(b64: String) {
+    private fun handlePickedFile(uri: Uri) {
+        val mime = contentResolver.getType(uri) ?: "application/octet-stream"
+        thread {
+            try {
+                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw Exception("File pora jayni")
+                if (bytes.size > 12 * 1024 * 1024) {
+                    throw Exception("File 12MB er beshi boro")
+                }
+                val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                val tag = when {
+                    mime.startsWith("image/") -> "[Gallery Chhobi]"
+                    mime == "application/pdf" -> "[PDF File]"
+                    else -> "[Document]"
+                }
+                runOnUiThread { sendInlineMedia(b64, mime, tag) }
+            } catch (e: Exception) {
+                runOnUiThread { append("(File error: ${e.message})\n\n") }
+            }
+        }
+    }
+
+    private fun sendInlineMedia(b64: String, mime: String, tag: String) {
         val key = getKey()
         if (key.isEmpty()) {
             askKey()
             return
         }
         val prompt = input.text.toString().trim().ifEmpty {
-            "এই ছবিতে কী আছে তা সহজ বাংলায় ১-২ লাইনে বলো।"
+            if (mime == "application/pdf" || mime.startsWith("text/")) {
+                "এই ফাইলটার মূল বিষয় সহজ বাংলায় সংক্ষেপে বুঝিয়ে বলো।"
+            } else {
+                "এই ছবিতে কী আছে তা সহজ বাংলায় ১-২ লাইনে বলো।"
+            }
         }
         input.setText("")
-        append("Tumi: [Chhobi] $prompt\n\n")
+        append("Tumi: $tag $prompt\n\n")
         speakReply = true
 
         thread {
@@ -299,7 +350,7 @@ class MainActivity : Activity() {
                 conn.setRequestProperty("Content-Type", "application/json")
                 conn.setRequestProperty("x-goog-api-key", key)
                 conn.connectTimeout = 20000
-                conn.readTimeout = 45000
+                conn.readTimeout = 50000
                 conn.doOutput = true
 
                 val parts = JSONArray()
@@ -307,7 +358,7 @@ class MainActivity : Activity() {
                     .put(
                         JSONObject().put(
                             "inline_data",
-                            JSONObject().put("mime_type", "image/jpeg").put("data", b64)
+                            JSONObject().put("mime_type", mime).put("data", b64)
                         )
                     )
                 val body = JSONObject()
@@ -330,6 +381,20 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun showGeneratedImage(bmp: Bitmap, savedPath: String) {
+        val iv = ImageView(this).apply {
+            setImageBitmap(bmp)
+            adjustViewBounds = true
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Chhobi Toiri Hoyeche")
+            .setMessage("Save hoyeche: $savedPath")
+            .setView(iv)
+            .setPositiveButton("OK", null)
+            .show()
     }
 
     private fun onMyVoice() {
@@ -603,6 +668,11 @@ class MainActivity : Activity() {
             maxLines = 4
         }
         bottom.addView(input, LinearLayout.LayoutParams(0, wrap, 1f))
+        val fileBtn = Button(this).apply {
+            text = "File"
+            setOnClickListener { onPickFile() }
+        }
+        bottom.addView(fileBtn)
         val camBtn = Button(this).apply {
             text = "Cam"
             setOnClickListener { onCamera() }
@@ -614,7 +684,7 @@ class MainActivity : Activity() {
         }
         bottom.addView(micBtn)
         val sendBtn = Button(this).apply {
-            text = "Pathao"
+            text = "Go"
             setOnClickListener {
                 speakReply = false
                 sendMessage()
@@ -823,12 +893,18 @@ class MainActivity : Activity() {
 
     private fun speak(text: String) {
         stopSpeaking()
+        // Boro code ba lombo lekha hole shudhu prothom ongsho porbe
+        val toRead = if (text.contains("```") || text.length > 450) {
+            "উত্তরটা স্ক্রিনে লিখে দিয়েছি, দেখে নাও।"
+        } else {
+            text
+        }
         val myId = speakId
         val key = getKey()
         val useGemini = (voiceName != "Fast" && key.isNotEmpty())
         thread {
             if (useGemini) {
-                val pcm = try { geminiSpeech(key, text) } catch (e: Exception) { null }
+                val pcm = try { geminiSpeech(key, toRead) } catch (e: Exception) { null }
                 if (pcm != null) {
                     runOnUiThread {
                         if (myId == speakId) playPcm(pcm)
@@ -837,10 +913,10 @@ class MainActivity : Activity() {
                 }
             }
 
-            val mp3 = try { googleOnlineTts(text) } catch (e: Exception) { null }
+            val mp3 = try { googleOnlineTts(toRead) } catch (e: Exception) { null }
             runOnUiThread {
                 if (myId != speakId) return@runOnUiThread
-                if (mp3 != null) playMp3(mp3) else speakSystem(text)
+                if (mp3 != null) playMp3(mp3) else speakSystem(toRead)
             }
         }
     }
@@ -851,7 +927,7 @@ class MainActivity : Activity() {
         val clean = text.replace("\n", " ").trim().take(190)
         if (clean.isEmpty()) return null
         val q = URLEncoder.encode(clean, "UTF-8")
-        val url = URL("https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=$tl&q=$q")
+        val url = URL("[https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=$tl&q=$q](https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=$tl&q=$q)")
         val conn = url.openConnection() as HttpURLConnection
         conn.setRequestProperty("User-Agent", "Mozilla/5.0")
         conn.connectTimeout = 8000
@@ -886,7 +962,7 @@ class MainActivity : Activity() {
     }
 
     private fun geminiSpeech(key: String, text: String): ByteArray? {
-        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$TTS_MODEL:generateContent")
+        val url = URL("[https://generativelanguage.googleapis.com/v1beta/models/$TTS_MODEL:generateContent](https://generativelanguage.googleapis.com/v1beta/models/$TTS_MODEL:generateContent)")
         val conn = url.openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
         conn.setRequestProperty("Content-Type", "application/json")
@@ -1113,7 +1189,7 @@ class MainActivity : Activity() {
         }
 
     private fun requestRaw(key: String, model: String): Pair<Int, String> {
-        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
+        val url = URL("[https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent](https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent)")
         val conn = url.openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
         conn.setRequestProperty("Content-Type", "application/json")
@@ -1157,7 +1233,8 @@ class MainActivity : Activity() {
                 if (r.second.isNotEmpty()) notes.add(r.second)
                 if (fnName in listOf(
                         "open_app", "search_in_app", "play_song",
-                        "type_text", "make_call", "toggle_torch", "set_volume"
+                        "type_text", "make_call", "toggle_torch", "set_volume",
+                        "add_calendar_event", "compose_email", "maps_navigate"
                     ) && r.second.isNotEmpty()
                 ) {
                     silent = true
@@ -1340,6 +1417,72 @@ class MainActivity : Activity() {
                     val s = NotifStore.readSummary(this)
                     if (s.isEmpty()) Pair("কোনো নতুন মেসেজ বা নোটিফিকেশন নেই।", "")
                     else Pair(s, "Notifications read")
+                }
+            }
+            "web_search" -> {
+                val q = a.optString("query", "").trim()
+                if (q.isEmpty()) {
+                    Pair("কী খুঁজতে হবে বুঝতে পারিনি।", "")
+                } else {
+                    val ans = LiveSearchHelper.search(getKey(), q)
+                    if (ans.isNotEmpty()) Pair(ans, "Google Search: $q")
+                    else Pair("ইন্টারনেট থেকে এই তথ্যটা এখন পাওয়া যায়নি।", "")
+                }
+            }
+            "generate_image" -> {
+                val p = a.optString("prompt", "").trim()
+                if (p.isEmpty()) {
+                    Pair("কীসের ছবি বানাতে হবে বলো।", "")
+                } else {
+                    val res = ImageGenHelper.generate(this, getKey(), p)
+                    if (res != null) {
+                        runOnUiThread { showGeneratedImage(res.bitmap, res.savedName) }
+                        Pair("ছবিটা বানিয়ে গ্যালারিতে সেভ করে দিয়েছি।", "Image saved: ${res.savedName}")
+                    } else {
+                        Pair("এখন ছবি তৈরি করা যায়নি, একটু পর আবার চেষ্টা করো।", "")
+                    }
+                }
+            }
+            "create_file" -> {
+                val title = a.optString("title", "Nabo_Document")
+                val content = a.optString("content", "").trim()
+                val format = a.optString("format", "pdf")
+                if (content.isEmpty()) {
+                    Pair("ফাইলে কী লিখতে হবে বুঝতে পারিনি।", "")
+                } else {
+                    val path = FileGenHelper.createFile(this, title, content, format)
+                    Pair("ফাইলটা বানিয়ে সেভ করে দিয়েছি।", "File saved: $path")
+                }
+            }
+            "add_calendar_event" -> {
+                val title = a.optString("title", "Event").ifBlank { "Event" }
+                val h = a.optInt("hour", 10)
+                val m = a.optInt("minute", 0)
+                val days = a.optInt("days_from_now", 0)
+                GoogleAppsHelper.addCalendarEvent(this, title, h, m, days)
+                wakeMode = false
+                continuousMode = false
+                Pair("", "Calendar: $title")
+            }
+            "compose_email" -> {
+                val to = a.optString("to", "")
+                val subject = a.optString("subject", "")
+                val body = a.optString("body", "")
+                GoogleAppsHelper.composeEmail(this, to, subject, body)
+                wakeMode = false
+                continuousMode = false
+                Pair("", "Gmail compose opened")
+            }
+            "maps_navigate" -> {
+                val place = a.optString("place", "").trim()
+                val nav = a.optBoolean("navigate", true)
+                if (place.isEmpty()) {
+                    Pair("কোন জায়গার রাস্তা দেখাবো?", "")
+                } else {
+                    GoogleAppsHelper.openMaps(this, place, nav)
+                    wakeMode = false
+                    continuousMode = false
+                    Pair("", "Maps: $place")
                 }
             }
             else -> Pair(reply, "")
@@ -1577,6 +1720,67 @@ class MainActivity : Activity() {
                 "read_notifications", "Phone-e asha shesh message ba notification pore shonay",
                 JSONObject().put("reply", reply),
                 listOf("reply")
+            )
+        )
+        decls.put(
+            fn(
+                "web_search", "Internet theke live khobor, dam, score ba notun tothyo Google search kore jane",
+                JSONObject().put("query", queryP).put("reply", reply),
+                listOf("query", "reply")
+            )
+        )
+        decls.put(
+            fn(
+                "generate_image", "User-er bornona moto notun chhobi, logo ba art toiri kore",
+                JSONObject().put(
+                    "prompt",
+                    JSONObject().put("type", "STRING").put("description", "Detailed image description in English")
+                ).put("reply", reply),
+                listOf("prompt", "reply")
+            )
+        )
+        decls.put(
+            fn(
+                "create_file", "PDF ba TXT file toiri kore Downloads/Nabo folder-e save kore",
+                JSONObject()
+                    .put("title", JSONObject().put("type", "STRING").put("description", "File title"))
+                    .put("content", JSONObject().put("type", "STRING").put("description", "Full text content of the file"))
+                    .put("format", JSONObject().put("type", "STRING").put("description", "pdf or txt"))
+                    .put("reply", reply),
+                listOf("title", "content", "format", "reply")
+            )
+        )
+        decls.put(
+            fn(
+                "add_calendar_event", "Google Calendar-e notun event/meeting add kore",
+                JSONObject()
+                    .put("title", JSONObject().put("type", "STRING"))
+                    .put("hour", hour)
+                    .put("minute", minute)
+                    .put("days_from_now", JSONObject().put("type", "INTEGER").put("description", "0 for today, 1 for tomorrow"))
+                    .put("reply", reply),
+                listOf("title", "reply")
+            )
+        )
+        decls.put(
+            fn(
+                "compose_email", "Gmail-e notun email likhe pathanor jonno ready kore",
+                JSONObject()
+                    .put("to", JSONObject().put("type", "STRING").put("description", "Recipient email if given, else empty"))
+                    .put("subject", JSONObject().put("type", "STRING"))
+                    .put("body", JSONObject().put("type", "STRING"))
+                    .put("reply", reply),
+                listOf("subject", "body", "reply")
+            )
+        )
+        decls.put(
+            fn(
+                "maps_navigate", "Google Maps-e kono jayga khuje dey ba jawar rasta dekhay",
+                JSONObject()
+                    .put("place", JSONObject().put("type", "STRING"))
+                    .put("navigate", JSONObject().put("type", "BOOLEAN").put("description", "true for directions, false to view place"))
+                    .put("reply", reply),
+                listOf("place", "reply")
             )
         )
 
