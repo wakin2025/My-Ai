@@ -273,7 +273,53 @@ class MainActivity : Activity() {
         input.hint = "কোন প্রশ্নে সমস্যা লেখো (যেমন: ২ নং এর ii)..."
         input.requestFocus()
     }
+private fun callGemini(key: String): Reply {
+        var lastError = "Kono model-e uttor pawa jayni"
+        val list = if (thinkMode) THINK_MODELS else MODELS
+        for (model in list) {
+            for (attempt in 1..2) {
+                val result = request(key, model)
+                val code = result.first
+                val resp = result.second
+                if (code in 200..299) return parseReply(resp)
 
+                lastError = "HTTP $code ($model): " + resp.take(150)
+                if (code == 404) break
+                if (code !in listOf(-1, 429, 500, 503, 504)) throw Exception(lastError)
+                if (attempt == 1) Thread.sleep(1500)
+            }
+        }
+        throw Exception(lastError)
+    }
+
+    private fun request(key: String, model: String): Pair<Int, String> =
+        try {
+            requestRaw(key, model)
+        } catch (e: java.io.IOException) {
+            Pair(-1, e.javaClass.simpleName + ": " + (e.message ?: "connection error"))
+        }
+
+    private fun requestRaw(key: String, model: String): Pair<Int, String> {
+        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
+        val conn = url.openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.setRequestProperty("Content-Type", "application/json")
+        conn.setRequestProperty("x-goog-api-key", key)
+        conn.connectTimeout = 25000
+        conn.readTimeout = 60000
+        conn.doOutput = true
+
+        val body = JSONObject()
+            .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemText()))))
+            .put("tools", tools())
+            .put("contents", history)
+        conn.outputStream.use { it.write(body.toString().toByteArray()) }
+
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val resp = stream?.bufferedReader()?.use { it.readText() } ?: ""
+        return Pair(code, resp)
+    }
     private fun clearPendingAttachment() {
         pendingMediaB64 = null
         pendingMediaMime = null
