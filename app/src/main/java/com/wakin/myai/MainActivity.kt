@@ -101,6 +101,7 @@ class MainActivity : Activity() {
             "(jemon ratri 9 tay = 21, bikel 4 tay = 16, shokal 7 tay = 7). " +
             "Alarm ba WhatsApp-er kotha user nijer na tulle tumi nijer theke tulbe na, kono offer-o dibe na. " +
             "Kauke WhatsApp-e shomoy moto message pathate bolle schedule_whatsapp, ar EKHONI (immediately) WhatsApp pathate bolle send_whatsapp_now, ar SMS pathate bolle send_sms_now call koro. " +
+            "Instagram, Messenger ba WhatsApp-e kono person ba GROUP-e message pathate bolle send_social_message call koro (platform: instagram / messenger / whatsapp, target: person or group name, message: message text). " +
             "Contact-er naam Bangla-e bolle name_alt-e English banan, English-e bolle Bangla banan dao. " +
             "User 'X minute por' ba 'ekhon theke' bolle schedule_whatsapp-e shudhu in_minutes dao. " +
             "User kono app khulte bolle open_app, kono app-e kichu search korte bolle search_in_app, " +
@@ -1089,7 +1090,6 @@ class MainActivity : Activity() {
 
         rootLayout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
-        // Modern Top Header
         topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1132,7 +1132,6 @@ class MainActivity : Activity() {
         topBar.addView(menuBtn, LinearLayout.LayoutParams(dp(38), dp(38)))
         rootLayout.addView(topBar)
 
-        // Chat Area
         scroll = ScrollView(this).apply {
             setPadding(dp(12), dp(8), dp(12), dp(8))
             isVerticalScrollBarEnabled = false
@@ -1141,7 +1140,6 @@ class MainActivity : Activity() {
         scroll.addView(chatContainer)
         rootLayout.addView(scroll, LinearLayout.LayoutParams(match, 0, 1f))
 
-        // Floating Pill Bottom Bar
         bottomWrapper = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(10), dp(6), dp(10), dp(10))
@@ -1635,7 +1633,7 @@ class MainActivity : Activity() {
                         "open_app", "search_in_app", "play_song",
                         "type_text", "make_call", "toggle_torch", "set_volume",
                         "add_calendar_event", "compose_email", "maps_navigate", "open_drive",
-                        "send_whatsapp_now", "send_sms_now"
+                        "send_whatsapp_now", "send_sms_now", "send_social_message"
                     ) && r.second.isNotEmpty()
                 ) {
                     silent = true
@@ -1730,6 +1728,25 @@ class MainActivity : Activity() {
                             wakeMode = false; continuousMode = false
                             Pair("", "SMS -> ${m.name}: $msg")
                         } else Pair("এসএমএস অ্যাপ খোলা যায়নি।", "")
+                    }
+                }
+            }
+            "send_social_message" -> {
+                val plat = a.optString("platform", "whatsapp").trim()
+                val target = a.optString("target", "").trim()
+                val msg = a.optString("message", "").trim()
+                if (target.isEmpty() || msg.isEmpty()) {
+                    Pair("কার কাছে বা কী মেসেজ পাঠাতে হবে বুঝতে পারিনি।", "")
+                } else if (!isAccessibilityOn()) {
+                    runOnUiThread { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                    Pair("মেসেজ পাঠাতে আগে অ্যাক্সেসিবিলিটি চালু করো।", "Enable Accessibility")
+                } else {
+                    val note = SocialMsgHelper.start(this, plat, target, msg)
+                    if (note.isNotEmpty()) {
+                        wakeMode = false; continuousMode = false
+                        Pair("", note)
+                    } else {
+                        Pair("ফোনে $plat অ্যাপটা খুঁজে পাইনি।", "")
                     }
                 }
             }
@@ -2012,6 +2029,7 @@ class MainActivity : Activity() {
             .put(fn("schedule_whatsapp", "Schedule WhatsApp message", JSONObject().put("name", nameP).put("name_alt", nameAlt).put("hour", hour).put("minute", minute).put("in_minutes", minutes).put("message", msgP).put("reply", reply), listOf("name", "message", "reply")))
             .put(fn("send_whatsapp_now", "Send WhatsApp message immediately", JSONObject().put("name", nameP).put("name_alt", nameAlt).put("message", msgP).put("reply", reply), listOf("name", "message", "reply")))
             .put(fn("send_sms_now", "Send SMS message immediately", JSONObject().put("name", nameP).put("name_alt", nameAlt).put("message", msgP).put("reply", reply), listOf("name", "message", "reply")))
+            .put(fn("send_social_message", "Send message to any person or group on Instagram, Messenger, or WhatsApp", JSONObject().put("platform", JSONObject().put("type", "STRING").put("description", "instagram, messenger, or whatsapp")).put("target", JSONObject().put("type", "STRING").put("description", "Person or group name")).put("message", msgP).put("reply", reply), listOf("platform", "target", "message", "reply")))
             .put(fn("list_wishes", "List scheduled WhatsApp messages", JSONObject().put("reply", reply), listOf("reply")))
             .put(fn("cancel_wishes", "Cancel scheduled WhatsApp messages", JSONObject().put("reply", reply), listOf("reply")))
             .put(fn("open_app", "Open any app", JSONObject().put("app_name", appP).put("app_name_alt", appAltP).put("reply", reply), listOf("app_name", "reply")))
