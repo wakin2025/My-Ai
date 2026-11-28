@@ -351,7 +351,7 @@ class MainActivity : Activity() {
 
         if (role == "ai") {
             val av = TextView(this).apply {
-                text = "N"
+                this.text = "N"
                 textSize = 12f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(Color.WHITE)
