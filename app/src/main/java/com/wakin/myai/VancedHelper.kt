@@ -13,18 +13,19 @@ object VancedHelper {
     private var lastVideoClick = 0L
 
     private val AD_DISMISS_LABELS = listOf(
-        "skip ad", "skip ads", "skip", "close ad", "close",
-        "dismiss", "no thanks", "not now", "✕", "×"
+        "skip ad", "skip ads", "skip", "close ad",
+        "dismiss", "no thanks", "not now"
     )
 
     fun tryDismissAd(root: AccessibilityNodeInfo?): Boolean {
         if (root == null) return false
         val now = System.currentTimeMillis()
-        if (now - lastAdClick < 1200L) return false
+        if (now - lastAdClick < 1500L) return false
 
         val found = findNode(root) { n ->
             val t = (n.text?.toString() ?: "").trim().lowercase(Locale.ROOT)
             val d = (n.contentDescription?.toString() ?: "").trim().lowercase(Locale.ROOT)
+            if (d.contains("miniplayer") || d.contains("clear")) return@findNode false
             (t in AD_DISMISS_LABELS || d in AD_DISMISS_LABELS) && (n.isClickable || n.parent?.isClickable == true)
         }
         if (found != null) {
@@ -59,7 +60,6 @@ object VancedHelper {
             if (clickNodeOrParent(videoNode)) return true
         }
 
-        // Home/Shorts পেজে থাকলে কখনোই অন্ধভাবে ট্যাপ করবে না
         val isSearchScreen = findNode(root) { n ->
             val t = (n.text?.toString() ?: "").lowercase(Locale.ROOT)
             val d = (n.contentDescription?.toString() ?: "").lowercase(Locale.ROOT)
