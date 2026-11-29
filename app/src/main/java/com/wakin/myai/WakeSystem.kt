@@ -14,14 +14,21 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.ToneGenerator
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
 import org.json.JSONArray
 import org.json.JSONObject
 import org.vosk.Model
@@ -250,9 +257,7 @@ class WakeService : Service() {
         const val CHANNEL = "myai_wake"
         const val NOTIF_ID = 7
 
-        // Shudhu puro "Nabo" shobdo-i wake korbe
         val WORDS = listOf("nabo", "nobo", "noble", "nova")
-        // "na" / "no" bolle jeno vul kore na jage, tai egulo alada rakha hoyeche
         val IGNORE_WORDS = listOf("no", "nah", "not", "now", "know", "name", "[unk]")
         const val VOICE_THRESHOLD = 0.28f
     }
@@ -264,18 +269,21 @@ class WakeService : Service() {
     private var speech: SpeechService? = null
     private var listenLock: PowerManager.WakeLock? = null
 
-    @Volatile
-    private var alive = true
+    private var bgRecognizer: SpeechRecognizer? = null
+    private var bgTts: TextToSpeech? = null
+    private var bgTtsReady = false
 
-    @Volatile
-    private var ready = false
+    @Volatile private var alive = true
+    @Volatile private var ready = false
+    @Volatile private var bgActiveMode = false
+    @Volatile private var bgListening = false
     private var started = false
     private var paused = false
     private var lastTrigger = 0L
 
     private val resumeTask = Runnable {
         paused = false
-        startListening()
+        if (!bgActiveMode) startListening()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -284,18 +292,21 @@ class WakeService : Service() {
         super.onCreate()
         instance = this
         WakeWatchdog.schedule(this)
+        bgTts = TextToSpeech(this) { status ->
+            bgTtsReady = (status == TextToSpeech.SUCCESS)
+        }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
-        if (getSharedPreferences("myai", MODE_PRIVATE).getBoolean("wake_on", false)) {
+        if (getSharedPreferences("myai", Context.MODE_PRIVATE).getBoolean("wake_on", false)) {
             WakeWatchdog.scheduleSoon(this)
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "STOP") {
-            getSharedPreferences("myai", MODE_PRIVATE).edit().putBoolean("wake_on", false).apply()
+            getSharedPreferences("myai", Context.MODE_PRIVATE).edit().putBoolean("wake_on", false).apply()
             stopSelf()
             return START_NOT_STICKY
         }
@@ -315,15 +326,13 @@ class WakeService : Service() {
                 setReferenceCounted(false)
                 acquire()
             }
-        } catch (e: Exception) {
-        }
+        } catch (e: Exception) {}
     }
 
     private fun releaseListenLock() {
         try {
             if (listenLock?.isHeld == true) listenLock?.release()
-        } catch (e: Exception) {
-        }
+        } catch (e: Exception) {}
         listenLock = null
     }
 
@@ -385,14 +394,14 @@ class WakeService : Service() {
             spkModel = sm
             recognizer = r
             ready = true
-            handler.post { if (alive && !paused) startListening() }
+            handler.post { if (alive && !paused && !bgActiveMode) startListening() }
         } catch (e: Throwable) {
             updateNotification("Nabo shuru hoyni: " + (e.message ?: e.toString()).take(80))
         }
     }
 
     private fun restartListening() {
-        if (!alive || !ready || paused) return
+        if (!alive || !ready || paused || bgActiveMode) return
         try { speech?.stop() } catch (e: Exception) {}
         try { speech?.shutdown() } catch (e: Exception) {}
         speech = null
@@ -400,7 +409,7 @@ class WakeService : Service() {
     }
 
     private fun startListening() {
-        if (!alive || !ready || paused) return
+        if (!alive || !ready || paused || bgActiveMode) return
         if (speech != null) return
         val r = recognizer ?: return
         try {
@@ -438,7 +447,7 @@ class WakeService : Service() {
                     val score = SpeakerStore.similarity(saved, spk)
                     val pct = (score * 100).toInt()
                     if (score >= VOICE_THRESHOLD) {
-                        updateNotification("Tomar voice ($pct%) - jagchi")
+                        updateNotification("Tomar voice ($pct%) - Background-e shunchi")
                         triggerWake()
                     } else {
                         updateNotification("Onno voice ($pct%) - jagini")
@@ -472,51 +481,213 @@ class WakeService : Service() {
         return tokens.any { it in WORDS }
     }
 
+    // অ্যাপের ভেতর না ঢুকেই ব্যাকগ্রাউন্ডে কন্টিনিউয়াস লিসেনিং চালু করবে
     private fun triggerWake() {
         val now = System.currentTimeMillis()
-        if (now - lastTrigger < 4000L) return
+        if (now - lastTrigger < 2500L) return
         lastTrigger = now
         handler.post {
-            pauseListening()
-            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-            @Suppress("DEPRECATION")
-            val wl = pm.newWakeLock(
-                PowerManager.FULL_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or
-                    PowerManager.ON_AFTER_RELEASE,
-                "myai:wake"
-            )
-            wl.acquire(10_000L)
+            if (bgActiveMode) return@post
+            stopVoskOnly()
+            bgActiveMode = true
+            acquireListenLock()
+            try { ToneGenerator(AudioManager.STREAM_MUSIC, 80).startTone(ToneGenerator.TONE_PROP_ACK, 150) } catch (_: Exception) {}
+            updateNotification("Nabo Active (Background) — 'Ghumao' na bola porjonto shunchi")
+            handler.postDelayed({ startBgMic() }, 300L)
+        }
+    }
 
-            val i = Intent(this, MainActivity::class.java)
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            i.putExtra("wake", true)
-            startActivity(i)
+    private fun stopVoskOnly() {
+        try { speech?.stop() } catch (_: Exception) {}
+        try { speech?.shutdown() } catch (_: Exception) {}
+        speech = null
+    }
+
+    private fun stopBgMic() {
+        bgListening = false
+        try { bgRecognizer?.cancel(); bgRecognizer?.destroy() } catch (_: Exception) {}
+        bgRecognizer = null
+    }
+
+    private fun exitBgActiveMode() {
+        bgActiveMode = false
+        stopBgMic()
+        speakBg("ঠিক আছে, ঘুমালাম।")
+        updateNotification("'Nabo' bolle abar jagbo...")
+        handler.postDelayed({
+            if (alive && !paused && !bgActiveMode) startListening()
+        }, 1600L)
+    }
+
+    private fun speakBg(text: String) {
+        val t = bgTts ?: return
+        if (!bgTtsReady || text.isBlank()) return
+        val tag = if (text.any { it in '\u0980'..'\u09FF' }) "bn-BD" else "en-US"
+        t.setLanguage(Locale.forLanguageTag(tag))
+        t.speak(text, TextToSpeech.QUEUE_FLUSH, null, "nabo_bg")
+    }
+
+    private fun startBgMic() {
+        if (!alive || !bgActiveMode || paused) return
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) return
+        stopBgMic()
+
+        val r = SpeechRecognizer.createSpeechRecognizer(this)
+        bgRecognizer = r
+        r.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) { bgListening = true }
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() { bgListening = false }
+
+            override fun onError(error: Int) {
+                bgListening = false
+                if (alive && bgActiveMode && !paused) {
+                    val delay = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1000L else 250L
+                    handler.postDelayed({ startBgMic() }, delay)
+                }
+            }
+
+            override fun onResults(results: Bundle?) {
+                bgListening = false
+                val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim() ?: ""
+                if (spoken.isNotEmpty()) {
+                    handleBgCommand(spoken)
+                }
+                if (alive && bgActiveMode && !paused) {
+                    handler.postDelayed({ startBgMic() }, 300L)
+                }
+            }
+
+            override fun onPartialResults(partialResults: Bundle?) {}
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-BD")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 18000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 18000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 18000L)
+        }
+        bgListening = true
+        r.startListening(intent)
+    }
+
+    private fun handleBgCommand(raw: String) {
+        val low = raw.lowercase(Locale.ROOT)
+        updateNotification("Shunechi: $raw")
+
+        // ১) ঘুম / বন্ধ / থামো বললে ব্যাকগ্রাউন্ড মোড বন্ধ করবে
+        val stopWords = listOf("ঘুমাও", "বন্ধ হও", "বন্ধ করো", "থামো", "চুপ করো", "ghumao", "gumaow", "bondho", "thamo", "stop")
+        if (stopWords.any { low.contains(it) }) {
+            exitBgActiveMode()
+            return
+        }
+
+        // ২) Facebook / Instagram / YouTube / WhatsApp সরাসরি খুলবে
+        if (low.contains("ফেসবুক") || low.contains("facebook")) {
+            AppHelper.openApp(this, listOf("facebook"))
+            if (low.contains("রিল") || low.contains("reel")) {
+                handler.postDelayed({ ScreenActionHelper.arm("open_reels") }, 1500L)
+            }
+            return
+        }
+        if (low.contains("ইনস্টাগ্রাম") || low.contains("instagram") || low.contains("insta")) {
+            AppHelper.openApp(this, listOf("instagram"))
+            if (low.contains("রিল") || low.contains("reel")) {
+                handler.postDelayed({ ScreenActionHelper.arm("open_reels") }, 1500L)
+            }
+            return
+        }
+        if (low.contains("ইউটিউব") || low.contains("youtube")) {
+            AppHelper.openApp(this, listOf("youtube"))
+            return
+        }
+        if (low.contains("হোয়াটসঅ্যাপ") || low.contains("হোয়াটসঅ্যাপ") || low.contains("whatsapp")) {
+            AppHelper.openApp(this, listOf("whatsapp"))
+            return
+        }
+
+        // ৩) রিল-এ ঢোকা, পরের রিল, আগের রিল, স্ক্রল, লাইক, কমেন্ট
+        if (low.contains("পরের রিল") || low.contains("নেক্সট রিল") || low.contains("porer reel") || low.contains("next reel") ||
+            low.contains("নিচে স্ক্রল") || low.contains("niche scroll") || low.contains("scroll down")
+        ) {
+            ScreenActionHelper.arm("next_reel")
+            return
+        }
+        if (low.contains("আগের রিল") || low.contains("উপরে স্ক্রল") || low.contains("ager reel") || low.contains("scroll up")) {
+            ScreenActionHelper.arm("prev_reel")
+            return
+        }
+        if (low.contains("রিল") || low.contains("reel")) {
+            ScreenActionHelper.arm("open_reels")
+            return
+        }
+        if (low.contains("লাইক") || low.contains("like")) {
+            ScreenActionHelper.arm("like")
+            return
+        }
+        if (low.contains("কমেন্ট") || low.contains("comment")) {
+            val txt = raw.replace(Regex("(?i)(কমেন্ট করো|কমেন্ট|comment koro|comment)"), "").trim().ifEmpty { "অসাধারণ!" }
+            ScreenActionHelper.arm("comment", txt)
+            return
+        }
+        if (low.contains("ব্যাক") || low.contains("পিছনে") || low.contains("back")) {
+            ScreenActionHelper.arm("back")
+            return
+        }
+        if (low.contains("হোম") || low.contains("home")) {
+            ScreenActionHelper.arm("home")
+            return
+        }
+
+        // ৪) কল রিসিভ বা রিজেক্ট
+        if (low.contains("কল কাট") || low.contains("কল কেটে") || low.contains("রিজেক্ট") || low.contains("reject")) {
+            CallControlHelper.arm("reject")
+            return
+        }
+        if (low.contains("কল ধর") || low.contains("রিসিভ") || low.contains("answer")) {
+            CallControlHelper.arm("answer")
+            return
+        }
+
+        // ৫) স্ক্রিনে কী লেখা আছে পড়া
+        if (low.contains("স্ক্রিন") || low.contains("সামনে কি") || low.contains("সামনে কী") || low.contains("screen")) {
+            val s = ScreenReaderHelper.getScreenSummary()
+            if (s.isNotEmpty()) speakBg(s.take(180)) else speakBg("স্ক্রিনে কোনো লেখা পাইনি।")
         }
     }
 
     fun pauseListening() {
         handler.removeCallbacks(resumeTask)
         paused = true
-        try { speech?.stop() } catch (e: Exception) {}
-        try { speech?.shutdown() } catch (e: Exception) {}
-        speech = null
+        stopVoskOnly()
+        stopBgMic()
         releaseListenLock()
     }
 
     fun resumeListening() {
         if (!alive) return
         handler.removeCallbacks(resumeTask)
-        handler.postDelayed(resumeTask, 1200)
+        handler.postDelayed({
+            paused = false
+            if (bgActiveMode) startBgMic() else startListening()
+        }, 900L)
     }
 
     override fun onDestroy() {
         alive = false
+        bgActiveMode = false
         instance = null
         handler.removeCallbacksAndMessages(null)
         pauseListening()
-        try { recognizer?.close() } catch (e: Exception) {}
-        try { spkModel?.close() } catch (e: Exception) {}
-        try { model?.close() } catch (e: Exception) {}
+        try { bgTts?.shutdown() } catch (_: Exception) {}
+        try { recognizer?.close() } catch (_: Exception) {}
+        try { spkModel?.close() } catch (_: Exception) {}
+        try { model?.close() } catch (_: Exception) {}
         super.onDestroy()
     }
 }
@@ -524,7 +695,7 @@ class WakeService : Service() {
 class WakeBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
-        val on = context.getSharedPreferences("myai", MODE_PRIVATE)
+        val on = context.getSharedPreferences("myai", Context.MODE_PRIVATE)
             .getBoolean("wake_on", false)
         if (!on) return
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
@@ -563,7 +734,7 @@ object WakeWatchdog {
 
 class WakeWatchdogReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val on = context.getSharedPreferences("myai", MODE_PRIVATE)
+        val on = context.getSharedPreferences("myai", Context.MODE_PRIVATE)
             .getBoolean("wake_on", false)
         if (!on || WakeService.instance != null) return
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
