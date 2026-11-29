@@ -797,6 +797,10 @@ class WaSendService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val evtPkg = event?.packageName?.toString() ?: ""
+        if (evtPkg.contains("vanced", true) || evtPkg.contains("youtube", true)) {
+            if (VancedHelper.tryDismissAd(rootInActiveWindow)) return
+        }
         if (UninstallLock.isLocked(this)) {
             checkUninstallBlock()
         }
@@ -886,6 +890,13 @@ class WaSendService : AccessibilityService() {
             if (AutoTask.targetPkg.isNotEmpty() && pkg != AutoTask.targetPkg) return
             if (System.currentTimeMillis() < AutoTask.readyAt) return
 
+            if (pkg.contains("vanced", true) || pkg.contains("youtube", true)) {
+                if (VancedHelper.tryDismissAd(root)) {
+                    AutoTask.readyAt = System.currentTimeMillis() + 600L
+                    return
+                }
+            }
+
             val notNow = findExactButton(root, listOf("not now", "dismiss", "skip"), 0)
             if (notNow != null) {
                 notNow.performAction(AccessibilityNodeInfo.ACTION_CLICK)
@@ -908,6 +919,10 @@ class WaSendService : AccessibilityService() {
             if (item != null) {
                 AutoTask.clear()
                 item.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            } else if (pkg.contains("vanced", true) || pkg.contains("youtube", true)) {
+                if (VancedHelper.tryPlayFirstResult(this, root, text)) {
+                    AutoTask.clear()
+                }
             }
             return
         }
@@ -1090,7 +1105,6 @@ class WaSendService : AccessibilityService() {
         return false
     }
 
-    // Ridmik Keyboard-er 1080x2340 / 720x1280 layout-e digit key-er screen point ber kore
     private fun keypadPoint(d: Char, w: Int, h: Int): Pair<Float, Float>? {
         val topPad = (h * 0.56f)
         val areaH = (h * 0.37f)
