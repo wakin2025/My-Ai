@@ -98,7 +98,7 @@ object AutoTask {
         targetPkg = pkg
         text = query
         val now = System.currentTimeMillis()
-        readyAt = now + 1800L
+        readyAt = now + 2200L
         until = now + 24_000L
         lastClick = 0L
         switchedMusicTab = false
@@ -215,6 +215,30 @@ object AppHelper {
         return l.contains("youtube") || l.contains("vanced") || p.contains("youtube") || p.contains("vanced")
     }
 
+    private fun launchYouTubeSearch(ctx: Context, pkg: String, q: String): Boolean {
+        return try {
+            val uri = Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(q))
+            val i = Intent(Intent.ACTION_VIEW, uri).apply {
+                setPackage(pkg)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            ctx.startActivity(i)
+            true
+        } catch (e: Exception) {
+            try {
+                val i = Intent(Intent.ACTION_SEARCH).apply {
+                    setPackage(pkg)
+                    putExtra(SearchManager.QUERY, q)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                }
+                ctx.startActivity(i)
+                true
+            } catch (e2: Exception) {
+                false
+            }
+        }
+    }
+
     fun searchInApp(ctx: Context, appNames: List<String>, query: String): String {
         val q = query.trim()
         val combined = appNames.joinToString(" ").lowercase(Locale.ROOT)
@@ -248,16 +272,8 @@ object AppHelper {
         }
 
         val app = findApp(ctx, appNames) ?: return ""
-        if (isYouTubeLike(app)) {
-            try {
-                val i = Intent(Intent.ACTION_SEARCH).apply {
-                    setPackage(app.pkg)
-                    putExtra(SearchManager.QUERY, q)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                ctx.startActivity(i)
-                return "${app.label}-e search: $q"
-            } catch (e: Exception) {}
+        if (isYouTubeLike(app) && launchYouTubeSearch(ctx, app.pkg, q)) {
+            return "${app.label}-e search: $q"
         }
 
         val launch = ctx.packageManager.getLaunchIntentForPackage(app.pkg) ?: return ""
@@ -278,31 +294,17 @@ object AppHelper {
         }
 
         if (app == null) {
-            val i = Intent(Intent.ACTION_SEARCH).apply {
-                setPackage("com.google.android.youtube")
-                putExtra(SearchManager.QUERY, q)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
             AutoTask.armPlayResult("com.google.android.youtube", q)
-            try {
-                ctx.startActivity(i)
-                return "YouTube play: $q"
-            } catch (e: Exception) {
-                return ""
-            }
+            return if (launchYouTubeSearch(ctx, "com.google.android.youtube", q)) {
+                "YouTube play: $q"
+            } else ""
         }
 
         if (isYouTubeLike(app)) {
-            try {
-                val i = Intent(Intent.ACTION_SEARCH).apply {
-                    setPackage(app.pkg)
-                    putExtra(SearchManager.QUERY, q)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                AutoTask.armPlayResult(app.pkg, q)
-                ctx.startActivity(i)
+            AutoTask.armPlayResult(app.pkg, q)
+            if (launchYouTubeSearch(ctx, app.pkg, q)) {
                 return "${app.label} play: $q"
-            } catch (e: Exception) {}
+            }
         }
 
         val launch = ctx.packageManager.getLaunchIntentForPackage(app.pkg) ?: return ""
@@ -793,6 +795,7 @@ class WaSendService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var lastBlockToast = 0L
+    private var playRetryScheduled = false
 
     override fun onInterrupt() {}
 
@@ -873,8 +876,18 @@ class WaSendService : AccessibilityService() {
 
     private fun isAdText(s: String): Boolean {
         val low = s.lowercase(Locale.ROOT)
-        return low.contains("ad ") || low.startsWith("ad") || low.contains("sponsored") ||
-            low.contains("play now") || low.contains("install") || low.contains("bubble pirate")
+        return low.contains("shorts") || low.contains("ad ") || low.startsWith("ad") ||
+            low.contains("sponsored") || low.contains("play now") || low.contains("install") ||
+            low.contains("bubble pirate")
+    }
+
+    private fun schedulePlayRetry(delayMs: Long) {
+        if (playRetryScheduled) return
+        playRetryScheduled = true
+        handler.postDelayed({
+            playRetryScheduled = false
+            if (AutoTask.isActive()) handleAutoTask()
+        }, delayMs)
     }
 
     private fun handleAutoTask() {
@@ -888,11 +901,16 @@ class WaSendService : AccessibilityService() {
 
         if (mode == "play_result") {
             if (AutoTask.targetPkg.isNotEmpty() && pkg != AutoTask.targetPkg) return
-            if (System.currentTimeMillis() < AutoTask.readyAt) return
+            val now = System.currentTimeMillis()
+            if (now < AutoTask.readyAt) {
+                schedulePlayRetry((AutoTask.readyAt - now) + 150L)
+                return
+            }
 
             if (pkg.contains("vanced", true) || pkg.contains("youtube", true)) {
                 if (VancedHelper.tryDismissAd(root)) {
                     AutoTask.readyAt = System.currentTimeMillis() + 600L
+                    schedulePlayRetry(700L)
                     return
                 }
             }
@@ -901,6 +919,7 @@ class WaSendService : AccessibilityService() {
             if (notNow != null) {
                 notNow.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 AutoTask.readyAt = System.currentTimeMillis() + 600L
+                schedulePlayRetry(700L)
                 return
             }
 
@@ -911,6 +930,7 @@ class WaSendService : AccessibilityService() {
                     AutoTask.switchedMusicTab = true
                     musicTab.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                     AutoTask.readyAt = System.currentTimeMillis() + 1000L
+                    schedulePlayRetry(1100L)
                     return
                 }
             }
@@ -922,6 +942,8 @@ class WaSendService : AccessibilityService() {
             } else if (pkg.contains("vanced", true) || pkg.contains("youtube", true)) {
                 if (VancedHelper.tryPlayFirstResult(this, root, text)) {
                     AutoTask.clear()
+                } else {
+                    schedulePlayRetry(1000L)
                 }
             }
             return
@@ -945,6 +967,7 @@ class WaSendService : AccessibilityService() {
                     val target = AutoTask.targetPkg
                     if (wantPlay) {
                         AutoTask.armPlayResult(target, text)
+                        schedulePlayRetry(2400L)
                     } else {
                         AutoTask.clear()
                     }
@@ -988,7 +1011,7 @@ class WaSendService : AccessibilityService() {
         if (!n.isEditable && n.isVisibleToUser) {
             val rect = Rect()
             n.getBoundsInScreen(rect)
-            if (rect.top > 300 && rect.bottom < 1750) {
+            if (rect.top > 260 && rect.bottom < 1750) {
                 val t = (n.text?.toString() ?: "").lowercase(Locale.ROOT)
                 val d = (n.contentDescription?.toString() ?: "").lowercase(Locale.ROOT)
                 if ((t.contains(firstWord) || d.contains(firstWord)) &&
