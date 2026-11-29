@@ -1079,6 +1079,10 @@ class MainActivity : Activity() {
 
     private fun onCamera() {
         stopSpeaking()
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), 6)
+            return
+        }
         try { startActivityForResult(Intent(MediaStore.ACTION_IMAGE_CAPTURE), 101) }
         catch (e: Exception) { addMessage("note", "Camera khola jayni: ${e.message}") }
     }
@@ -1569,6 +1573,7 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         val ok = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
         when (requestCode) {
+            6 -> if (ok) onCamera() else addMessage("note", "Camera permission dewa hoyni")
             5 -> addMessage("note", if (ok) "Call permission peyechi, abar bolo" else "Call permission dewa hoyni")
             4 -> if (ok) onMyVoice() else addMessage("note", "Mic permission na dile voice save hobe na")
             3 -> if (ok) toggleWake() else addMessage("note", "Mic permission na dile Nabo shunte parbe na")
