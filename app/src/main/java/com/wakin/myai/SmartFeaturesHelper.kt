@@ -75,7 +75,7 @@ object ScreenActionHelper {
         pendingAction = action.trim().lowercase(Locale.ROOT)
         commentText = text.trim()
         val now = System.currentTimeMillis()
-        readyAt = now + 700L
+        readyAt = now + 450L
         pendingUntil = now + 15_000L
         stage = 0
     }
@@ -103,6 +103,20 @@ object ScreenActionHelper {
         }
 
         when (pendingAction) {
+            "open_reels" -> {
+                val btn = findButton(
+                    root,
+                    listOf("reels", "reel", "রিলস", "রিল", "video", "ভিডিও"),
+                    listOf("create", "add", "comment", "share", "like"),
+                    0
+                )
+                if (btn != null) {
+                    clear()
+                    clickNode(service, btn)
+                    return true
+                }
+                return false
+            }
             "scroll_down", "next_reel" -> {
                 clear()
                 swipe(service, 0.50f, 0.78f, 0.50f, 0.22f)
@@ -113,6 +127,16 @@ object ScreenActionHelper {
                 swipe(service, 0.50f, 0.25f, 0.50f, 0.78f)
                 return true
             }
+            "back" -> {
+                clear()
+                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                return true
+            }
+            "home" -> {
+                clear()
+                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                return true
+            }
             "like" -> {
                 val btn = findButton(root, listOf("like", "লাইক"), listOf("unlike", "liked", "dislike", "comment", "share"), 0)
                 if (btn != null) {
@@ -120,7 +144,6 @@ object ScreenActionHelper {
                     clickNode(service, btn)
                     return true
                 }
-                // Reels/Shorts-এ Like বাটন না পেলে ডাবল-ট্যাপ
                 clear()
                 doubleTapCenter(service)
                 return true
