@@ -64,9 +64,9 @@ class MainActivity : Activity() {
     )
 
     private val THINK_MODELS = listOf(
-        "gemini-2.5-flash",
         "gemini-3.8-flash",
-        "gemini-3.5-flash-lite"
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite"
     )
 
     private val SYSTEM = "তুমি নাবো, ওয়াকিনের ব্যক্তিগত এআই সহকারী। তোমার নাম নাবো। " +
@@ -591,7 +591,7 @@ class MainActivity : Activity() {
             setStroke(dp(1), if (uiDark) Color.parseColor("#44CBD5E1") else Color.parseColor("#CBD5E1"))
         }
         input.setTextColor(if (uiDark) Color.WHITE else Color.parseColor("#0F172A"))
-        input.setHintTextColor(if (uiDark) Color.parseColor("#94A3B8") else Color.parseColor("#94A3B8"))
+        input.setHintTextColor(Color.parseColor("#94A3B8"))
 
         val iconBg = if (uiDark) Color.parseColor("#283040") else Color.parseColor("#E2E8F0")
         val iconTxt = if (uiDark) Color.WHITE else Color.parseColor("#0F172A")
@@ -1586,7 +1586,7 @@ class MainActivity : Activity() {
         val clean = text.replace("\n", " ").trim().take(190)
         if (clean.isEmpty()) return null
         val q = URLEncoder.encode(clean, "UTF-8")
-        val url = URL("[https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=$tl&q=$q](https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=$tl&q=$q)")
+        val url = URL("https", "translate.google.com", "/translate_tts?ie=UTF-8&client=tw-ob&tl=$tl&q=$q")
         val conn = url.openConnection() as HttpURLConnection
         conn.setRequestProperty("User-Agent", "Mozilla/5.0")
         conn.connectTimeout = 8000
@@ -1618,8 +1618,7 @@ class MainActivity : Activity() {
     }
 
     private fun geminiSpeech(key: String, text: String): ByteArray? {
-        val endpoint = "[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/)" + TTS_MODEL.trim() + ":generateContent"
-        val url = URL(endpoint)
+        val url = URL("https", "generativelanguage.googleapis.com", "/v1beta/models/" + TTS_MODEL.trim() + ":generateContent")
         val conn = url.openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
         conn.setRequestProperty("Content-Type", "application/json")
@@ -1837,9 +1836,10 @@ class MainActivity : Activity() {
         }
 
     private fun requestRaw(key: String, model: String): Pair<Int, String> {
+        val host = "generativelanguage.googleapis.com"
         val cleanModel = model.trim()
-        val endpoint = "[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/)" + cleanModel + ":generateContent"
-        val url = URL(endpoint)
+        val path = "/v1beta/models/" + cleanModel + ":generateContent"
+        val url = URL("https", host, path)
         val conn = url.openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
         conn.setRequestProperty("Content-Type", "application/json")
