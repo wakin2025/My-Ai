@@ -109,7 +109,6 @@ object VancedHelper {
         val now = System.currentTimeMillis()
         if (now - lastVideoClick < 1800L) return false
 
-        // পেজ এখনো লোড না হলে ক্লিক না করে অপেক্ষা করবে
         if (!hasVideoResultsLoaded(root)) return false
 
         val keys = song.lowercase(Locale.ROOT).split(Regex("\\s+")).filter { it.length >= 2 }
@@ -118,10 +117,11 @@ object VancedHelper {
             if (!n.isVisibleToUser || n.isEditable) return@findNode false
             val rect = Rect()
             n.getBoundsInScreen(rect)
-            if (rect.top < 240 || rect.bottom > 1650 || rect.height() < 35) return@findNode false
+            if (rect.top < 300 || rect.bottom > 1650 || rect.height() < 35) return@findNode false
             val txt = ((n.text?.toString() ?: "") + " " + (n.contentDescription?.toString() ?: "")).lowercase(Locale.ROOT)
             if (txt.isBlank()) return@findNode false
-            if (txt.contains("shorts") || txt.contains("sponsored") || txt.contains("play now") ||
+            if (txt.contains("showing results") || txt.contains("search instead") ||
+                txt.contains("shorts") || txt.contains("sponsored") || txt.contains("play now") ||
                 txt.contains("install") || txt.contains("explore(ad)") || txt.startsWith("ad ")
             ) {
                 return@findNode false
@@ -146,7 +146,8 @@ object VancedHelper {
         if (Build.VERSION.SDK_INT < 24) return false
         val dm = service.resources.displayMetrics
         lastVideoClick = now
-        tapCenter(service, dm.widthPixels * 0.50f, dm.heightPixels * 0.28f)
+        // একদম প্রথম ভিডিওর থাম্বনেইলের মাঝখানে ট্যাপ করবে
+        tapCenter(service, dm.widthPixels * 0.50f, dm.heightPixels * 0.36f)
         return true
     }
 
