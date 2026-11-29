@@ -99,7 +99,7 @@ object AutoTask {
         text = query
         val now = System.currentTimeMillis()
         readyAt = now + 2200L
-        until = now + 24_000L
+        until = now + 28_000L
         lastClick = 0L
         switchedMusicTab = false
     }
@@ -109,7 +109,7 @@ object AutoTask {
         targetPkg = pkg
         text = query
         readyAt = 0L
-        until = System.currentTimeMillis() + 26_000L
+        until = System.currentTimeMillis() + 30_000L
         lastClick = 0L
         switchedMusicTab = false
     }
@@ -209,33 +209,17 @@ object AppHelper {
         return app
     }
 
-    private fun isYouTubeLike(app: AppInfo): Boolean {
-        val l = app.label.lowercase(Locale.ROOT)
-        val p = app.pkg.lowercase(Locale.ROOT)
-        return l.contains("youtube") || l.contains("vanced") || p.contains("youtube") || p.contains("vanced")
-    }
-
-    private fun launchYouTubeSearch(ctx: Context, pkg: String, q: String): Boolean {
+    private fun launchOfficialYouTubeSearch(ctx: Context, q: String): Boolean {
         return try {
             val uri = Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(q))
             val i = Intent(Intent.ACTION_VIEW, uri).apply {
-                setPackage(pkg)
+                setPackage("com.google.android.youtube")
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
             ctx.startActivity(i)
             true
         } catch (e: Exception) {
-            try {
-                val i = Intent(Intent.ACTION_SEARCH).apply {
-                    setPackage(pkg)
-                    putExtra(SearchManager.QUERY, q)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                }
-                ctx.startActivity(i)
-                true
-            } catch (e2: Exception) {
-                false
-            }
+            false
         }
     }
 
@@ -272,7 +256,7 @@ object AppHelper {
         }
 
         val app = findApp(ctx, appNames) ?: return ""
-        if (isYouTubeLike(app) && launchYouTubeSearch(ctx, app.pkg, q)) {
+        if (app.pkg == "com.google.android.youtube" && launchOfficialYouTubeSearch(ctx, q)) {
             return "${app.label}-e search: $q"
         }
 
@@ -293,20 +277,14 @@ object AppHelper {
             findApp(ctx, listOf("youtube"))
         }
 
-        if (app == null) {
+        if (app == null || app.pkg == "com.google.android.youtube") {
             AutoTask.armPlayResult("com.google.android.youtube", q)
-            return if (launchYouTubeSearch(ctx, "com.google.android.youtube", q)) {
+            return if (launchOfficialYouTubeSearch(ctx, q)) {
                 "YouTube play: $q"
             } else ""
         }
 
-        if (isYouTubeLike(app)) {
-            AutoTask.armPlayResult(app.pkg, q)
-            if (launchYouTubeSearch(ctx, app.pkg, q)) {
-                return "${app.label} play: $q"
-            }
-        }
-
+        // Vanced, PLAYit বা অন্য যেকোনো অ্যাপে সরাসরি অ্যাপ খুলে সার্চ করে প্লে করবে (Unsupported URL আসবে না)
         val launch = ctx.packageManager.getLaunchIntentForPackage(app.pkg) ?: return ""
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         AutoTask.armSearchAndPlay(app.pkg, q)
@@ -800,9 +778,10 @@ class WaSendService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        val evtPkg = event?.packageName?.toString() ?: ""
-        if (evtPkg.contains("vanced", true) || evtPkg.contains("youtube", true)) {
-            if (VancedHelper.tryDismissAd(rootInActiveWindow)) return
+        val activeTarget = if (AutoTask.isActive()) AutoTask.targetPkg else ""
+        if (VancedHelper.tryDismissAd(this, rootInActiveWindow, activeTarget)) {
+            if (AutoTask.isActive()) schedulePlayRetry(700L)
+            return
         }
         if (UninstallLock.isLocked(this)) {
             checkUninstallBlock()
@@ -877,6 +856,7 @@ class WaSendService : AccessibilityService() {
     private fun isAdText(s: String): Boolean {
         val low = s.lowercase(Locale.ROOT)
         return low.contains("shorts") || low.contains("ad ") || low.startsWith("ad") ||
+            low.contains("remove ad") || low.contains("explore(ad)") || low.contains("muso") ||
             low.contains("sponsored") || low.contains("play now") || low.contains("install") ||
             low.contains("bubble pirate")
     }
@@ -907,20 +887,22 @@ class WaSendService : AccessibilityService() {
                 return
             }
 
-            if (pkg.contains("vanced", true) || pkg.contains("youtube", true)) {
-                if (VancedHelper.tryDismissAd(root)) {
-                    AutoTask.readyAt = System.currentTimeMillis() + 600L
-                    schedulePlayRetry(700L)
-                    return
-                }
-            }
-
-            val notNow = findExactButton(root, listOf("not now", "dismiss", "skip"), 0)
-            if (notNow != null) {
-                notNow.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            if (VancedHelper.tryDismissAd(this, root, AutoTask.targetPkg)) {
                 AutoTask.readyAt = System.currentTimeMillis() + 600L
                 schedulePlayRetry(700L)
                 return
+            }
+
+            // যদি সার্চ বক্স খোলা থাকে আর নিচে সাজেশন লিস্ট দেখায়, তাহলে প্রথম সাজেশনে ক্লিক করবে
+            val openEdit = findEditable(root, 0)
+            if (openEdit != null) {
+                val sugg = findFirstSuggestion(root, text, 0)
+                if (sugg != null) {
+                    sugg.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    AutoTask.readyAt = System.currentTimeMillis() + 2000L
+                    schedulePlayRetry(2200L)
+                    return
+                }
             }
 
             val screenTxt = collectText(root, 0).lowercase(Locale.ROOT)
@@ -935,17 +917,20 @@ class WaSendService : AccessibilityService() {
                 }
             }
 
-            val item = findMatchingResult(root, text, 0) ?: findFirstVideoCandidate(root, 0)
+            val item = findMatchingResult(root, text, 0)
             if (item != null) {
                 AutoTask.clear()
                 item.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            } else if (pkg.contains("vanced", true) || pkg.contains("youtube", true)) {
+                return
+            }
+
+            if (pkg.contains("vanced", true) || pkg.contains("youtube", true)) {
                 if (VancedHelper.tryPlayFirstResult(this, root, text)) {
                     AutoTask.clear()
-                } else {
-                    schedulePlayRetry(1000L)
+                    return
                 }
             }
+            schedulePlayRetry(1000L)
             return
         }
 
@@ -960,6 +945,17 @@ class WaSendService : AccessibilityService() {
 
         if (mode == "search" || mode == "search_and_play") {
             if (AutoTask.targetPkg.isNotEmpty() && pkg != AutoTask.targetPkg) return
+
+            // PLAYit বা অন্য প্লেয়ারে গানটা যদি সামনেই স্ক্রিনে থাকে, সরাসরি প্লে করবে!
+            if (mode == "search_and_play") {
+                val directHit = findMatchingResult(root, text, 0)
+                if (directHit != null) {
+                    AutoTask.clear()
+                    directHit.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    return
+                }
+            }
+
             val edit = findEditable(root, 0)
             if (edit != null) {
                 if (setNodeText(edit, text)) {
@@ -967,14 +963,19 @@ class WaSendService : AccessibilityService() {
                     val target = AutoTask.targetPkg
                     if (wantPlay) {
                         AutoTask.armPlayResult(target, text)
-                        schedulePlayRetry(2400L)
+                        schedulePlayRetry(1800L)
                     } else {
                         AutoTask.clear()
                     }
                     handler.postDelayed({
                         val r = rootInActiveWindow ?: return@postDelayed
-                        findSearchButton(r, 0)?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    }, 500)
+                        val sugg = findFirstSuggestion(r, text, 0)
+                        if (sugg != null) {
+                            sugg.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                        } else {
+                            findSearchButton(r, 0)?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                        }
+                    }, 700)
                 }
                 return
             }
@@ -984,9 +985,31 @@ class WaSendService : AccessibilityService() {
                 if (btn != null) {
                     AutoTask.lastClick = now
                     btn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    schedulePlayRetry(900L)
                 }
             }
         }
+    }
+
+    private fun findFirstSuggestion(n: AccessibilityNodeInfo?, query: String, depth: Int): AccessibilityNodeInfo? {
+        if (n == null || depth > 25 || query.isBlank()) return null
+        val firstWord = query.trim().lowercase(Locale.ROOT).split(" ").firstOrNull { it.length >= 2 } ?: query.lowercase(Locale.ROOT)
+        if (!n.isEditable && n.isVisibleToUser) {
+            val rect = Rect()
+            n.getBoundsInScreen(rect)
+            if (rect.top in 180..750) {
+                val t = (n.text?.toString() ?: "").lowercase(Locale.ROOT)
+                if (t.contains(firstWord) && !isAdText(t)) {
+                    val c = clickable(n)
+                    if (c != null && !c.isEditable) return c
+                }
+            }
+        }
+        for (i in 0 until n.childCount) {
+            val r = findFirstSuggestion(n.getChild(i), query, depth + 1)
+            if (r != null) return r
+        }
+        return null
     }
 
     private fun findExactButton(n: AccessibilityNodeInfo?, labels: List<String>, depth: Int): AccessibilityNodeInfo? {
@@ -1024,27 +1047,6 @@ class WaSendService : AccessibilityService() {
         }
         for (i in 0 until n.childCount) {
             val r = findMatchingResult(n.getChild(i), query, depth + 1)
-            if (r != null) return r
-        }
-        return null
-    }
-
-    private fun findFirstVideoCandidate(n: AccessibilityNodeInfo?, depth: Int): AccessibilityNodeInfo? {
-        if (n == null || depth > 25) return null
-        if (n.isVisibleToUser && !n.isEditable) {
-            val rect = Rect()
-            n.getBoundsInScreen(rect)
-            val desc = (n.contentDescription?.toString() ?: "")
-            val txt = (n.text?.toString() ?: "")
-            if (rect.top in 320..1200 && rect.width() > 350 && rect.height() > 110 &&
-                !isAdText(desc) && !isAdText(txt)
-            ) {
-                val c = clickable(n)
-                if (c != null && !c.isEditable) return c
-            }
-        }
-        for (i in 0 until n.childCount) {
-            val r = findFirstVideoCandidate(n.getChild(i), depth + 1)
             if (r != null) return r
         }
         return null
