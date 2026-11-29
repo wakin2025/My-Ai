@@ -30,7 +30,9 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.util.Base64
 import android.view.Gravity
 import android.view.View
@@ -85,6 +87,10 @@ class MainActivity : Activity() {
         }
         val mem = MemoryStore.allText(this)
         val memRule = if (mem.isNotEmpty()) " User-er mone rakha tothyo: $mem." else ""
+        val recall = LifetimeChatStore.buildRecallContext(this, activeChatId, lastUserText)
+        val recallRule = if (recall.isNotEmpty()) {
+            " Purono shob chat theke mone rakha proshongik kotha (ei tothyo mone rekhe uttor o action nao): $recall."
+        } else ""
         val activeProj = ProjectStore.activeName(this)
         val projInst = ProjectStore.activeInstruction(this)
         val projRule = if (projInst.isNotEmpty()) " Active Project Mode ($activeProj): $projInst." else ""
@@ -96,7 +102,7 @@ class MainActivity : Activity() {
             " THINKING MODE IS ON: Think carefully step-by-step for math, logic, analysis, or coding before giving a thorough, accurate answer."
         } else ""
 
-        return SYSTEM + langRule + memRule + projRule + knowledgeRule + styleRule + thinkRule +
+        return SYSTEM + langRule + memRule + recallRule + projRule + knowledgeRule + styleRule + thinkRule +
             " Ekhon shomoy: $now (24-hour). " +
             "User alarm set korte, dekhte, bondho korte ba mushe dite chaile function call koro, " +
             "nijer theke bole dio na je kaj hoye geche. Shomoy shob shomoy 24-hour e dao " +
@@ -139,6 +145,7 @@ class MainActivity : Activity() {
     private lateinit var attachLabel: TextView
     private lateinit var attachClearBtn: TextView
     private lateinit var inputPill: LinearLayout
+    private lateinit var chatsBtn: TextView
     private lateinit var titleView: TextView
     private lateinit var statusLine: TextView
     private lateinit var newBtn: TextView
@@ -156,6 +163,8 @@ class MainActivity : Activity() {
     private var pendingMediaMime: String? = null
     private var pendingMediaTag: String? = null
 
+    private var activeChatId = ""
+    private var lastUserText = ""
     private var history = JSONArray()
     private val uiMessages = ArrayList<ChatHistoryStore.UiMsg>()
 
@@ -232,29 +241,125 @@ class MainActivity : Activity() {
     }
 
     private fun restoreHistory() {
-        history = ChatHistoryStore.loadApiHistory(this)
-        val saved = ChatHistoryStore.loadUi(this)
+        activeChatId = LifetimeChatStore.getActiveId(this)
+        history = LifetimeChatStore.loadApi(this, activeChatId)
+        val saved = LifetimeChatStore.loadUi(this, activeChatId)
         uiMessages.clear()
         uiMessages.addAll(saved)
     }
 
     private fun saveHistorySafe() {
-        val clean = JSONArray()
-        for (i in 0 until history.length()) {
-            val msg = history.optJSONObject(i) ?: continue
-            val parts = msg.optJSONArray("parts") ?: continue
-            val newParts = JSONArray()
-            for (j in 0 until parts.length()) {
-                val p = parts.optJSONObject(j) ?: continue
-                if (p.has("text")) {
-                    newParts.put(JSONObject().put("text", p.optString("text")))
-                }
-            }
-            if (newParts.length() > 0) {
-                clean.put(JSONObject().put("role", msg.optString("role")).put("parts", newParts))
+        LifetimeChatStore.saveChat(this, activeChatId, uiMessages, history)
+    }
+
+    private fun openChatListDialog() {
+        val dark = ThemeStore.isDark(this)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(10))
+        }
+
+        val searchBox = EditText(this).apply {
+            hint = "Search for chats..."
+            textSize = 15f
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(if (dark) Color.parseColor("#1E2430") else Color.parseColor("#F1F5F9"))
             }
         }
-        ChatHistoryStore.saveApiHistory(this, clean)
+        root.addView(searchBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        val listScroll = ScrollView(this)
+        val listBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(8), 0, dp(4))
+        }
+        listScroll.addView(listBox)
+        root.addView(listScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(340)))
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Chats (Lifetime Memory)")
+            .setView(root)
+            .setPositiveButton("+ New Chat") { _, _ -> onNewChat() }
+            .setNegativeButton("Close", null)
+            .create()
+
+        fun populate(q: String) {
+            listBox.removeAllViews()
+            val chats = LifetimeChatStore.listChats(this, q)
+            if (chats.isEmpty()) {
+                val emptyTv = TextView(this).apply {
+                    text = "Kono chat pawa jayni"
+                    setPadding(dp(8), dp(12), dp(8), dp(12))
+                }
+                listBox.addView(emptyTv)
+                return
+            }
+            for (c in chats) {
+                val isCurrent = (c.id == activeChatId)
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(12), dp(10), dp(10), dp(10))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(14).toFloat()
+                        setColor(
+                            if (isCurrent) Color.parseColor("#332563EB")
+                            else Color.TRANSPARENT
+                        )
+                    }
+                }
+                val tv = TextView(this).apply {
+                    text = c.title
+                    textSize = 15f
+                    typeface = if (isCurrent) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                    setOnClickListener {
+                        stopSpeaking()
+                        clearPendingAttachment()
+                        activeChatId = c.id
+                        LifetimeChatStore.setActiveId(this@MainActivity, c.id)
+                        history = LifetimeChatStore.loadApi(this@MainActivity, c.id)
+                        uiMessages.clear()
+                        uiMessages.addAll(LifetimeChatStore.loadUi(this@MainActivity, c.id))
+                        applyTheme()
+                        dialog.dismiss()
+                    }
+                }
+                val del = TextView(this).apply {
+                    text = "🗑"
+                    textSize = 15f
+                    setPadding(dp(10), dp(4), dp(6), dp(4))
+                    setOnClickListener {
+                        LifetimeChatStore.deleteChat(this@MainActivity, c.id)
+                        if (c.id == activeChatId) {
+                            restoreHistory()
+                            applyTheme()
+                        }
+                        populate(searchBox.text.toString())
+                    }
+                }
+                row.addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                row.addView(del)
+                listBox.addView(
+                    row,
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        setMargins(0, dp(3), 0, dp(3))
+                    }
+                )
+            }
+        }
+
+        searchBox.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                populate(s?.toString() ?: "")
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
+        populate("")
+        dialog.show()
     }
 
     private fun setPendingAttachment(b64: String, mime: String, tag: String, thumb: Bitmap?) {
@@ -399,7 +504,7 @@ class MainActivity : Activity() {
         if (clean.isEmpty()) return
         if (uiMessages.isEmpty()) chatContainer.removeAllViews()
         uiMessages.add(ChatHistoryStore.UiMsg(role, clean))
-        ChatHistoryStore.saveUi(this, uiMessages)
+        saveHistorySafe()
         renderBubble(role, clean)
         scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
     }
@@ -557,6 +662,7 @@ class MainActivity : Activity() {
 
         val headerBtnBg = if (uiDark) Color.parseColor("#33FFFFFF") else Color.parseColor("#E2E8F0")
         val headerBtnTxt = if (uiDark) Color.WHITE else Color.parseColor("#0F172A")
+        stylePillBtn(chatsBtn, headerBtnBg, headerBtnTxt, 16)
         stylePillBtn(newBtn, headerBtnBg, headerBtnTxt, 16)
         stylePillBtn(menuBtn, headerBtnBg, headerBtnTxt, 16)
 
@@ -646,9 +752,9 @@ class MainActivity : Activity() {
     private fun onNewChat() {
         stopSpeaking()
         clearPendingAttachment()
+        activeChatId = LifetimeChatStore.createNewChat(this)
         history = JSONArray()
         uiMessages.clear()
-        ChatHistoryStore.clearAll(this)
         chatContainer.removeAllViews()
         renderWelcomeScreen()
     }
@@ -1059,6 +1165,7 @@ class MainActivity : Activity() {
                 "এই ছবিতে কী আছে তা সহজ বাংলায় বুঝিয়ে বলো।"
             }
         }
+        lastUserText = prompt
         input.setText("")
         addMessage("user", "$tag $prompt")
         showTypingIndicator(true)
@@ -1300,9 +1407,12 @@ class MainActivity : Activity() {
         topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(14), dp(12), dp(12))
+            setPadding(dp(12), dp(14), dp(12), dp(12))
             elevation = dp(4).toFloat()
         }
+
+        chatsBtn = makeActionBtn("☰", 18f) { openChatListDialog() }
+        topBar.addView(chatsBtn, LinearLayout.LayoutParams(dp(38), dp(38)).apply { setMargins(0, 0, dp(8), 0) })
 
         val logo = TextView(this).apply {
             text = "N"
@@ -1315,7 +1425,7 @@ class MainActivity : Activity() {
                 intArrayOf(Color.parseColor("#1D4ED8"), Color.parseColor("#7C3AED"))
             ).apply { shape = GradientDrawable.OVAL }
         }
-        topBar.addView(logo, LinearLayout.LayoutParams(dp(38), dp(38)).apply { setMargins(0, 0, dp(10), 0) })
+        topBar.addView(logo, LinearLayout.LayoutParams(dp(36), dp(36)).apply { setMargins(0, 0, dp(10), 0) })
 
         val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         titleView = TextView(this).apply {
@@ -1711,6 +1821,7 @@ class MainActivity : Activity() {
         val text = input.text.toString().trim()
         val hasPending = pendingMediaB64 != null
         if (text.isEmpty() && !hasPending) return
+        lastUserText = text
 
         if (hasPending) {
             val b64 = pendingMediaB64!!
