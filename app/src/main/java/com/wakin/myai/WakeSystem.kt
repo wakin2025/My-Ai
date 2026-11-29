@@ -277,6 +277,7 @@ class WakeService : Service() {
     @Volatile private var ready = false
     @Volatile private var bgActiveMode = false
     @Volatile private var bgListening = false
+    @Volatile private var singleCommandMode = false
     private var started = false
     private var paused = false
     private var lastTrigger = 0L
@@ -316,6 +317,34 @@ class WakeService : Service() {
             thread { prepareModel() }
         }
         return START_STICKY
+    }
+
+    // ভিডিও, রিল, গান অথবা ফোন/অনলাইন কল চলছে কিনা চেক করবে
+    private fun isMediaOrCallActive(): Boolean {
+        return try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val inCall = am.mode == AudioManager.MODE_IN_CALL ||
+                am.mode == AudioManager.MODE_IN_COMMUNICATION ||
+                am.mode == AudioManager.MODE_RINGTONE
+            inCall || am.isMusicActive
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    // মাইকের বারবার বিপ সাউন্ড বন্ধ রাখার জন্য
+    private fun muteSystemBeepBriefly() {
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            am.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_MUTE, 0)
+            am.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_MUTE, 0)
+            handler.postDelayed({
+                try {
+                    am.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_UNMUTE, 0)
+                    am.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_UNMUTE, 0)
+                } catch (_: Exception) {}
+            }, 500L)
+        } catch (_: Exception) {}
     }
 
     private fun acquireListenLock() {
@@ -481,7 +510,6 @@ class WakeService : Service() {
         return tokens.any { it in WORDS }
     }
 
-    // অ্যাপের ভেতর না ঢুকেই ব্যাকগ্রাউন্ডে কন্টিনিউয়াস লিসেনিং চালু করবে
     private fun triggerWake() {
         val now = System.currentTimeMillis()
         if (now - lastTrigger < 2500L) return
@@ -490,10 +518,16 @@ class WakeService : Service() {
             if (bgActiveMode) return@post
             stopVoskOnly()
             bgActiveMode = true
+            // রিল/ভিডিও/গান বা কল চলাকালীন ডাকলে শুধু ১টা কমান্ড নিয়েই আবার চুপ হয়ে যাবে
+            singleCommandMode = isMediaOrCallActive()
             acquireListenLock()
-            try { ToneGenerator(AudioManager.STREAM_MUSIC, 80).startTone(ToneGenerator.TONE_PROP_ACK, 150) } catch (_: Exception) {}
-            updateNotification("Nabo Active (Background) — 'Ghumao' na bola porjonto shunchi")
-            handler.postDelayed({ startBgMic() }, 300L)
+            // শুধু শুরুতে ১ বার সাউন্ড হবে
+            try { ToneGenerator(AudioManager.STREAM_MUSIC, 75).startTone(ToneGenerator.TONE_PROP_ACK, 130) } catch (_: Exception) {}
+            updateNotification(
+                if (singleCommandMode) "Nabo Shunchi (1 command)..."
+                else "Nabo Active — 'Ghumao' na bola porjonto shunchi"
+            )
+            handler.postDelayed({ startBgMic() }, 250L)
         }
     }
 
@@ -509,14 +543,18 @@ class WakeService : Service() {
         bgRecognizer = null
     }
 
-    private fun exitBgActiveMode() {
+    private fun exitBgActiveMode(silent: Boolean = false) {
         bgActiveMode = false
+        singleCommandMode = false
         stopBgMic()
-        speakBg("ঠিক আছে, ঘুমালাম।")
+        if (!silent) {
+            // বন্ধ হওয়ার সময় ১ বার সাউন্ড হবে
+            try { ToneGenerator(AudioManager.STREAM_MUSIC, 75).startTone(ToneGenerator.TONE_PROP_NACK, 150) } catch (_: Exception) {}
+        }
         updateNotification("'Nabo' bolle abar jagbo...")
         handler.postDelayed({
             if (alive && !paused && !bgActiveMode) startListening()
-        }, 1600L)
+        }, 700L)
     }
 
     private fun speakBg(text: String) {
@@ -530,7 +568,15 @@ class WakeService : Service() {
     private fun startBgMic() {
         if (!alive || !bgActiveMode || paused) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) return
+
+        // যদি রিল/ভিডিও/গান বা কল চালু হয়ে যায় (এবং সিঙ্গেল কমান্ড মোড না হয়), তবে মাইক নিজেই চুপ হয়ে যাবে
+        if (!singleCommandMode && isMediaOrCallActive()) {
+            exitBgActiveMode(silent = true)
+            return
+        }
+
         stopBgMic()
+        muteSystemBeepBriefly()
 
         val r = SpeechRecognizer.createSpeechRecognizer(this)
         bgRecognizer = r
@@ -543,20 +589,29 @@ class WakeService : Service() {
 
             override fun onError(error: Int) {
                 bgListening = false
-                if (alive && bgActiveMode && !paused) {
-                    val delay = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1000L else 250L
-                    handler.postDelayed({ startBgMic() }, delay)
+                if (!alive || !bgActiveMode || paused) return
+                if (singleCommandMode || isMediaOrCallActive()) {
+                    exitBgActiveMode(silent = true)
+                    return
                 }
+                val delay = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 900L else 250L
+                handler.postDelayed({ startBgMic() }, delay)
             }
 
             override fun onResults(results: Bundle?) {
                 bgListening = false
                 val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim() ?: ""
+                var enteredMedia = false
                 if (spoken.isNotEmpty()) {
-                    handleBgCommand(spoken)
+                    enteredMedia = handleBgCommand(spoken)
                 }
-                if (alive && bgActiveMode && !paused) {
-                    handler.postDelayed({ startBgMic() }, 300L)
+                if (!alive || !bgActiveMode || paused) return
+
+                // রিল/ভিডিও/গান চালু হলে বা সিঙ্গেল কমান্ড শেষ হলে মাইক বন্ধ করে ওয়েক-ওয়ার্ডে ফিরে যাবে
+                if (singleCommandMode || enteredMedia || isMediaOrCallActive()) {
+                    exitBgActiveMode(silent = true)
+                } else {
+                    handler.postDelayed({ startBgMic() }, 250L)
                 }
             }
 
@@ -576,15 +631,16 @@ class WakeService : Service() {
         r.startListening(intent)
     }
 
-    private fun handleBgCommand(raw: String) {
+    // রিটার্ন true মানে ভিডিও/রিল/গান চালু হয়েছে, তাই মাইক চুপ হয়ে যাবে
+    private fun handleBgCommand(raw: String): Boolean {
         val low = raw.lowercase(Locale.ROOT)
         updateNotification("Shunechi: $raw")
 
         // ১) ঘুম / বন্ধ / থামো বললে ব্যাকগ্রাউন্ড মোড বন্ধ করবে
         val stopWords = listOf("ঘুমাও", "বন্ধ হও", "বন্ধ করো", "থামো", "চুপ করো", "ghumao", "gumaow", "bondho", "thamo", "stop")
         if (stopWords.any { low.contains(it) }) {
-            exitBgActiveMode()
-            return
+            exitBgActiveMode(silent = false)
+            return false
         }
 
         // ২) Facebook / Instagram / YouTube / WhatsApp সরাসরি খুলবে
@@ -592,23 +648,25 @@ class WakeService : Service() {
             AppHelper.openApp(this, listOf("facebook"))
             if (low.contains("রিল") || low.contains("reel")) {
                 handler.postDelayed({ ScreenActionHelper.arm("open_reels") }, 1500L)
+                return true
             }
-            return
+            return false
         }
         if (low.contains("ইনস্টাগ্রাম") || low.contains("instagram") || low.contains("insta")) {
             AppHelper.openApp(this, listOf("instagram"))
             if (low.contains("রিল") || low.contains("reel")) {
                 handler.postDelayed({ ScreenActionHelper.arm("open_reels") }, 1500L)
+                return true
             }
-            return
+            return false
         }
         if (low.contains("ইউটিউব") || low.contains("youtube")) {
             AppHelper.openApp(this, listOf("youtube"))
-            return
+            return true
         }
         if (low.contains("হোয়াটসঅ্যাপ") || low.contains("হোয়াটসঅ্যাপ") || low.contains("whatsapp")) {
             AppHelper.openApp(this, listOf("whatsapp"))
-            return
+            return false
         }
 
         // ৩) রিল-এ ঢোকা, পরের রিল, আগের রিল, স্ক্রল, লাইক, কমেন্ট
@@ -616,42 +674,42 @@ class WakeService : Service() {
             low.contains("নিচে স্ক্রল") || low.contains("niche scroll") || low.contains("scroll down")
         ) {
             ScreenActionHelper.arm("next_reel")
-            return
+            return true
         }
         if (low.contains("আগের রিল") || low.contains("উপরে স্ক্রল") || low.contains("ager reel") || low.contains("scroll up")) {
             ScreenActionHelper.arm("prev_reel")
-            return
+            return true
         }
         if (low.contains("রিল") || low.contains("reel")) {
             ScreenActionHelper.arm("open_reels")
-            return
+            return true
         }
         if (low.contains("লাইক") || low.contains("like")) {
             ScreenActionHelper.arm("like")
-            return
+            return isMediaOrCallActive()
         }
         if (low.contains("কমেন্ট") || low.contains("comment")) {
             val txt = raw.replace(Regex("(?i)(কমেন্ট করো|কমেন্ট|comment koro|comment)"), "").trim().ifEmpty { "অসাধারণ!" }
             ScreenActionHelper.arm("comment", txt)
-            return
+            return isMediaOrCallActive()
         }
         if (low.contains("ব্যাক") || low.contains("পিছনে") || low.contains("back")) {
             ScreenActionHelper.arm("back")
-            return
+            return false
         }
         if (low.contains("হোম") || low.contains("home")) {
             ScreenActionHelper.arm("home")
-            return
+            return false
         }
 
         // ৪) কল রিসিভ বা রিজেক্ট
         if (low.contains("কল কাট") || low.contains("কল কেটে") || low.contains("রিজেক্ট") || low.contains("reject")) {
             CallControlHelper.arm("reject")
-            return
+            return false
         }
         if (low.contains("কল ধর") || low.contains("রিসিভ") || low.contains("answer")) {
             CallControlHelper.arm("answer")
-            return
+            return true
         }
 
         // ৫) স্ক্রিনে কী লেখা আছে পড়া
@@ -659,6 +717,7 @@ class WakeService : Service() {
             val s = ScreenReaderHelper.getScreenSummary()
             if (s.isNotEmpty()) speakBg(s.take(180)) else speakBg("স্ক্রিনে কোনো লেখা পাইনি।")
         }
+        return false
     }
 
     fun pauseListening() {
@@ -674,7 +733,10 @@ class WakeService : Service() {
         handler.removeCallbacks(resumeTask)
         handler.postDelayed({
             paused = false
-            if (bgActiveMode) startBgMic() else startListening()
+            if (bgActiveMode && !isMediaOrCallActive()) startBgMic() else {
+                bgActiveMode = false
+                startListening()
+            }
         }, 900L)
     }
 
