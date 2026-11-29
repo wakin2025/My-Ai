@@ -71,20 +71,20 @@ class MainActivity : Activity() {
         "gemini-3.1-flash-lite"
     )
 
-    private val SYSTEM = "তুমি নাবো, ওয়াকিনের ব্যক্তিগত এআই সহকারী। তোমার নাম নাবো। " +
-        "সাধারণ কথায় উত্তর খুব ছোট (১-২ লাইন), মিষ্টি আর সহজ রাখো। তবে ইউজার যদি কোনো পড়াশোনার প্রশ্ন, অঙ্ক, ছবি থেকে নির্দিষ্ট প্রশ্নের সমাধান, ইমেইল, গল্প, চিঠি, অনুবাদ, রিপোর্ট বা প্রোগ্রামিং কোড চায়, তাহলে সম্পূর্ণ, পরিষ্কার ও ধাপে ধাপে সুন্দরভাবে বুঝিয়ে লিখে দাও। " +
-        "সাধারণ কথার উত্তর জোরে পড়া হবে, তাই সেখানে স্টার (*) বা ইমোজি ব্যবহার করবে না। " +
-        "ইউজার বাংলায় কথা বললে খাঁটি বাংলা অক্ষরে উত্তর দাও (বাংলিশে নয়), আর ইংরেজিতে কথা বললে বা ইংরেজি চাইলে সুন্দর ইংরেজিতে উত্তর দাও।"
+    private val SYSTEM = "You are Nabo (নাবো), Wakin's personal AI assistant. " +
+        "Keep normal chat replies short (1-2 lines), sweet, and natural. If the user asks for study help, math solutions, emails, stories, letters, translations, reports, or programming code, give a complete, clear, step-by-step answer. " +
+        "Normal chat replies will be read aloud, so do not use stars (*) or emojis in short replies. " +
+        "STRICT LANGUAGE MATCHING RULE: Always detect the exact language and script of the user's latest message and reply in that EXACT same language and script. " +
+        "- If the user writes in Banglish (Bengali written in English letters, like 'kamon aso', 'amar kaj kore daw'), reply in natural Banglish. " +
+        "- If the user writes in Bangla script (বাংলা), reply in Bangla script. " +
+        "- If the user writes in English, reply in English. " +
+        "- If the user writes in Hindi, Arabic, Spanish, Japanese, or ANY other language, reply in that exact same language and script."
 
     private class Reply(val text: String, val note: String, val silent: Boolean = false)
 
     private fun systemText(): String {
         val now = SimpleDateFormat("EEEE, d MMMM yyyy, HH:mm", Locale.ENGLISH).format(Date())
-        val langRule = if (langTag == "bn-BD") {
-            " User Bangla-y kotha bolle khanti Bangla okkhore (বাংলা) uttor dao, ar English-e kotha bolle ba English chaile shundor English-e uttor dao."
-        } else {
-            " Reply in natural English (or Bangla if the user speaks Bangla)."
-        }
+        val langRule = " Always match the user's exact language and script (Banglish -> Banglish, Bangla -> বাংলা, English -> English, any other language -> that same language) for both chat replies and tool confirmation replies."
         val mem = MemoryStore.allText(this)
         val memRule = if (mem.isNotEmpty()) " User-er mone rakha tothyo: $mem." else ""
         val recall = LifetimeChatStore.buildRecallContext(this, activeChatId, lastUserText)
@@ -1697,8 +1697,12 @@ class MainActivity : Activity() {
     }
 
     private fun googleOnlineTts(text: String): File? {
-        val hasBangla = text.any { it in '\u0980'..'\u09FF' }
-        val tl = if (hasBangla) "bn" else "en"
+        val tl = when {
+            text.any { it in '\u0980'..'\u09FF' } -> "bn"
+            text.any { it in '\u0900'..'\u097F' } -> "hi"
+            text.any { it in '\u0600'..'\u06FF' } -> "ar"
+            else -> "en"
+        }
         val clean = text.replace("\n", " ").trim().take(190)
         if (clean.isEmpty()) return null
         val q = URLEncoder.encode(clean, "UTF-8")
@@ -1743,9 +1747,9 @@ class MainActivity : Activity() {
         conn.readTimeout = 40000
         conn.doOutput = true
 
-        val prompt = "Speak naturally like a real, warm, sweet young Bangladeshi woman. " +
-            "Use natural human intonation, gentle emotion, and clear pronunciation for both Bangla and English words. " +
-            "Do not sound robotic. Say only the following text: $text"
+        val prompt = "Speak naturally with a warm, sweet, expressive human voice in the exact language of the text below " +
+            "(whether it is Bangla, Banglish, English, Hindi, Arabic, or any other language). " +
+            "Use natural human intonation and clear pronunciation. Do not sound robotic. Say only the following text: $text"
         val body = JSONObject()
             .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
             .put(
@@ -2384,7 +2388,7 @@ class MainActivity : Activity() {
             .put("parameters", JSONObject().put("type", "OBJECT").put("properties", props).put("required", JSONArray(required)))
 
     private fun tools(): JSONArray {
-        val reply = JSONObject().put("type", "STRING").put("description", "Short Bangla/English confirmation without emoji or stars.")
+        val reply = JSONObject().put("type", "STRING").put("description", "Short confirmation in the exact same language/script as the user (without emoji or stars).")
         val label = JSONObject().put("type", "STRING").put("description", "Alarm name")
         val hour = JSONObject().put("type", "INTEGER").put("description", "24-hour format hour 0-23")
         val minute = JSONObject().put("type", "INTEGER").put("description", "Minute 0-59")
