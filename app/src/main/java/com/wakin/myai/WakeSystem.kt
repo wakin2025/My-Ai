@@ -254,7 +254,7 @@ class WakeService : Service() {
         val WORDS = listOf("nabo", "nobo", "noble", "nova")
         // "na" / "no" bolle jeno vul kore na jage, tai egulo alada rakha hoyeche
         val IGNORE_WORDS = listOf("no", "nah", "not", "now", "know", "name", "[unk]")
-        const val VOICE_THRESHOLD = 0.10f
+        const val VOICE_THRESHOLD = 0.28f
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -524,7 +524,7 @@ class WakeService : Service() {
 class WakeBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
-        val on = context.getSharedPreferences("myai", Context.MODE_PRIVATE)
+        val on = context.getSharedPreferences("myai", MODE_PRIVATE)
             .getBoolean("wake_on", false)
         if (!on) return
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
@@ -563,7 +563,7 @@ object WakeWatchdog {
 
 class WakeWatchdogReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val on = context.getSharedPreferences("myai", Context.MODE_PRIVATE)
+        val on = context.getSharedPreferences("myai", MODE_PRIVATE)
             .getBoolean("wake_on", false)
         if (!on || WakeService.instance != null) return
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
