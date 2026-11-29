@@ -241,7 +241,8 @@ object AppHelper {
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             ctx.startActivity(i)
             return "Google-e search: $q"
-        }
+   
+        if (ScreenActionHelper.tryHandle(this, rootNow, handler)) return
 
         if (combined.contains("play store") || combined.contains("playstore") || combined.contains("প্লে স্টোর")) {
             val i = Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=" + Uri.encode(q)))
