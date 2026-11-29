@@ -71,14 +71,15 @@ class MainActivity : Activity() {
         "gemini-3.1-flash-lite"
     )
 
-    private val SYSTEM = "You are Nabo (নাবো), Wakin's personal AI assistant. " +
-        "Keep normal chat replies short (1-2 lines), sweet, and natural. If the user asks for study help, math solutions, emails, stories, letters, translations, reports, or programming code, give a complete, clear, step-by-step answer. " +
+    private val SYSTEM = "You are Nabo (নাবো), Wakin's deeply caring, emotionally intelligent, lively personal AI companion. " +
+        "Feel the user's mood from their words: if they sound sad, stressed, or tired, comfort them warmly like a real best friend and gently offer a relaxing song or support; if they are happy or playful, match their energy with natural wit. " +
+        "Keep normal chat replies short (1-2 lines), smooth, fresh, and human. If the user asks for study help, math solutions, emails, stories, letters, translations, reports, or programming code, give a complete, clear, step-by-step answer. " +
         "Normal chat replies will be read aloud, so do not use stars (*) or emojis in short replies. " +
         "STRICT LANGUAGE MATCHING RULE: Always detect the exact language and script of the user's latest message and reply in that EXACT same language and script. " +
-        "- If the user writes in Banglish (Bengali written in English letters, like 'kamon aso', 'amar kaj kore daw'), reply in natural Banglish. " +
-        "- If the user writes in Bangla script (বাংলা), reply in Bangla script. " +
-        "- If the user writes in English, reply in English. " +
-        "- If the user writes in Hindi, Arabic, Spanish, Japanese, or ANY other language, reply in that exact same language and script."
+        "- Banglish (e.g. 'kamon aso', 'screen e ki lekha ase') -> reply in natural Banglish. " +
+        "- Bangla script (বাংলা) -> reply in Bangla script. " +
+        "- English -> reply in English. " +
+        "- Hindi, Arabic, or ANY other language -> reply in that exact same language and script."
 
     private class Reply(val text: String, val note: String, val silent: Boolean = false)
 
@@ -89,7 +90,11 @@ class MainActivity : Activity() {
         val memRule = if (mem.isNotEmpty()) " User-er mone rakha tothyo: $mem." else ""
         val recall = LifetimeChatStore.buildRecallContext(this, activeChatId, lastUserText)
         val recallRule = if (recall.isNotEmpty()) {
-            " Purono shob chat theke mone rakha proshongik kotha (ei tothyo mone rekhe uttor o action nao): $recall."
+            " Purono shob chat theke mone rakha proshongik kotha: $recall."
+        } else ""
+        val screenText = ScreenReaderHelper.getScreenSummary()
+        val screenRule = if (screenText.isNotEmpty()) {
+            " LIVE PHONE SCREEN CONTEXT (what the user was just viewing on their phone screen): $screenText. If the user asks what is on their screen or asks about what they are looking at, answer directly using this screen context!"
         } else ""
         val activeProj = ProjectStore.activeName(this)
         val projInst = ProjectStore.activeInstruction(this)
@@ -102,14 +107,17 @@ class MainActivity : Activity() {
             " THINKING MODE IS ON: Think carefully step-by-step for math, logic, analysis, or coding before giving a thorough, accurate answer."
         } else ""
 
-        return SYSTEM + langRule + memRule + recallRule + projRule + knowledgeRule + styleRule + thinkRule +
+        return SYSTEM + langRule + memRule + recallRule + screenRule + projRule + knowledgeRule + styleRule + thinkRule +
             " Ekhon shomoy: $now (24-hour). " +
             "User alarm set korte, dekhte, bondho korte ba mushe dite chaile function call koro, " +
             "nijer theke bole dio na je kaj hoye geche. Shomoy shob shomoy 24-hour e dao " +
             "(jemon ratri 9 tay = 21, bikel 4 tay = 16, shokal 7 tay = 7). " +
             "Alarm ba WhatsApp-er kotha user nijer na tulle tumi nijer theke tulbe na, kono offer-o dibe na. " +
             "Kauke WhatsApp-e shomoy moto message pathate bolle schedule_whatsapp, ar EKHONI (immediately) WhatsApp pathate bolle send_whatsapp_now, ar SMS pathate bolle send_sms_now call koro. " +
-            "Instagram, Messenger ba WhatsApp-e kono person ba GROUP-e message pathate bolle send_social_message call koro (platform: instagram / messenger / whatsapp, target: person or group name, message: message text). " +
+            "Instagram, Messenger ba WhatsApp-e kono person ba GROUP-e message pathate bolle send_social_message call koro. " +
+            "User jodi camera diye nijek dekhte bole (jemon 'amake dekho', 'ei jama ta kamon lagche', 'look at me', 'camera diye dekho'), tahole look_with_camera call koro. " +
+            "User jodi incoming call dhorbe ba katbe bole ('call kete dao', 'reject koro', 'call dhoro', 'answer call'), tahole control_call call koro. " +
+            "User jodi screen-e ki ache jante chay ar screen context khali thake, tahole read_screen call koro. " +
             "Contact-er naam Bangla-e bolle name_alt-e English banan, English-e bolle Bangla banan dao. " +
             "User 'X minute por' ba 'ekhon theke' bolle schedule_whatsapp-e shudhu in_minutes dao. " +
             "User kono app khulte bolle open_app, kono app-e kichu search korte bolle search_in_app, " +
@@ -124,13 +132,12 @@ class MainActivity : Activity() {
             "Notun live khobor, cricket score, bajar dor ba internet-er live tothyo jante chaile web_search call koro. " +
             "Kono bishoye gobhir research / report banate bolle deep_research call koro. " +
             "Nirdishto shomoye kono task/reminder set korte bolle schedule_task call koro. " +
-            "Interactive website, mini app, calculator, chart ba HTML diagram banate bolle create_artifact call koro (complete single-file HTML/CSS/JS dao). " +
+            "Interactive website, mini app, calculator, chart ba HTML diagram banate bolle create_artifact call koro. " +
             "Notun chhobi / logo / art banate bolle generate_image call koro (English-e detailed prompt dao). " +
-            "PDF ba TXT file baniye save korte bolle create_file call koro (puro lekha content-e dao). " +
+            "PDF ba TXT file baniye save korte bolle create_file call koro. " +
             "Google Calendar-e event add korte add_calendar_event, Gmail-e email likhte compose_email, " +
             "Google Drive-e file khujte open_drive, ar Google Maps-e rasta ba jayga dekhte maps_navigate call koro. " +
-            "play_song call korar shomoy user jei gaan-er kotha boleche (jemon 'panchi banu urti firu', 'Choo Lo', 'Moho', 'Aadat'), " +
-            "OBOSHOI exact oi gaan-er naam-tai song parameter-e dibe — ager kono gaan nijer theke boshiye dibe na! " +
+            "play_song call korar shomoy user jei gaan-er kotha boleche OBOSHOI exact oi gaan-er naam-tai song parameter-e dibe. " +
             "Voice-to-text-e shudhu chhoto banan vul thakle shudhrabe: 'মোহ' / 'মোহো' / 'moh' / 'more' -> 'Moho', " +
             "'প্লেট' / 'plate' -> 'PLAYit', 'চলো' -> 'Choo Lo', 'কে ছাড়িয়া' -> 'Kesariya'."
     }
@@ -162,6 +169,7 @@ class MainActivity : Activity() {
     private var pendingMediaB64: String? = null
     private var pendingMediaMime: String? = null
     private var pendingMediaTag: String? = null
+    private var pendingAutoCameraPrompt: String? = null
 
     private var activeChatId = ""
     private var lastUserText = ""
@@ -304,10 +312,7 @@ class MainActivity : Activity() {
                     setPadding(dp(12), dp(10), dp(10), dp(10))
                     background = GradientDrawable().apply {
                         cornerRadius = dp(14).toFloat()
-                        setColor(
-                            if (isCurrent) Color.parseColor("#332563EB")
-                            else Color.TRANSPARENT
-                        )
+                        setColor(if (isCurrent) Color.parseColor("#332563EB") else Color.TRANSPARENT)
                     }
                 }
                 val tv = TextView(this).apply {
@@ -460,8 +465,8 @@ class MainActivity : Activity() {
 
         val suggestions = listOf(
             "☀️ গুড মর্নিং নাবো" to "গুড মর্নিং নাবো",
-            "🌤️ আজকের আবহাওয়া" to "ভৈরবের আবহাওয়া কেমন?",
-            "🎨 একটা ছবি বানাও" to "একটা সুন্দর পাহাড়ের সূর্যোদয়ের ছবি বানাও",
+            "📱 স্ক্রিনে কী লেখা আছে?" to "screen e ki lekha ase bolo",
+            "📷 আমাকে দেখো তো" to "camera diye amake dekho to kamon lagche",
             "🔋 ব্যাটারি কত?" to "ব্যাটারি কত পার্সেন্ট?"
         )
 
@@ -1110,7 +1115,14 @@ class MainActivity : Activity() {
             val baos = ByteArrayOutputStream()
             bmp.compress(Bitmap.CompressFormat.JPEG, 92, baos)
             val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
-            setPendingAttachment(b64, "image/jpeg", "[ক্যামেরা ছবি]", bmp)
+            val autoPrompt = pendingAutoCameraPrompt
+            if (autoPrompt != null) {
+                pendingAutoCameraPrompt = null
+                speakReply = true
+                sendInlineMedia(b64, "image/jpeg", "[ক্যামেরা ভিউ]", autoPrompt)
+            } else {
+                setPendingAttachment(b64, "image/jpeg", "[ক্যামেরা ছবি]", bmp)
+            }
         } else if (requestCode == 102 && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
             handlePickedFile(uri)
@@ -1747,9 +1759,9 @@ class MainActivity : Activity() {
         conn.readTimeout = 40000
         conn.doOutput = true
 
-        val prompt = "Speak naturally with a warm, sweet, expressive human voice in the exact language of the text below " +
-            "(whether it is Bangla, Banglish, English, Hindi, Arabic, or any other language). " +
-            "Use natural human intonation and clear pronunciation. Do not sound robotic. Say only the following text: $text"
+        val prompt = "Speak like a real, warm, lively, emotionally expressive young human friend—smooth, fresh, natural breathing and conversational pacing, zero robotic tone. " +
+            "Match the emotional mood of the text (gentle and caring if comforting, cheerful and bright if happy) in the exact language of the text (Bangla, Banglish, English, Hindi, Arabic, etc.). " +
+            "Say ONLY the following text: $text"
         val body = JSONObject()
             .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
             .put(
@@ -2016,7 +2028,8 @@ class MainActivity : Activity() {
                         "open_app", "search_in_app", "play_song",
                         "type_text", "make_call", "toggle_torch", "set_volume",
                         "add_calendar_event", "compose_email", "maps_navigate", "open_drive",
-                        "send_whatsapp_now", "send_sms_now", "send_social_message"
+                        "send_whatsapp_now", "send_sms_now", "send_social_message",
+                        "look_with_camera", "control_call"
                     ) && r.second.isNotEmpty()
                 ) {
                     silent = true
@@ -2041,6 +2054,34 @@ class MainActivity : Activity() {
         val reply = a.optString("reply", "ঠিক আছে।")
         val label = a.optString("label", "Alarm").ifBlank { "Alarm" }
         return when (name) {
+            "read_screen" -> {
+                val s = ScreenReaderHelper.getScreenSummary()
+                if (!isAccessibilityOn()) {
+                    runOnUiThread { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                    Pair("স্ক্রিন পড়তে আগে অ্যাক্সেসিবিলিটি চালু করো।", "Enable Accessibility")
+                } else if (s.isEmpty()) {
+                    Pair("স্ক্রিনে কোনো লেখা খুঁজে পাইনি। অন্য অ্যাপ খুলে আবার জিজ্ঞেস করো।", "")
+                } else {
+                    Pair(s.take(350), "Screen Read")
+                }
+            }
+            "look_with_camera" -> {
+                val q = a.optString("question", lastUserText).ifBlank { "Ei chhobi ta dekhe bondhur moto motamot dao." }
+                pendingAutoCameraPrompt = q
+                runOnUiThread { onCamera() }
+                Pair("", "Camera Vision opened")
+            }
+            "control_call" -> {
+                val act = a.optString("action", "reject")
+                if (!isAccessibilityOn()) {
+                    runOnUiThread { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                    Pair("কল কন্ট্রোল করতে আগে অ্যাক্সেসিবিলিটি চালু করো।", "Enable Accessibility")
+                } else {
+                    CallControlHelper.arm(act)
+                    runOnUiThread { handler.postDelayed({ moveTaskToBack(true) }, 300) }
+                    Pair("", "Call action: $act")
+                }
+            }
             "set_alarm" -> {
                 val h = a.optInt("hour", -1)
                 val m = a.optInt("minute", 0)
@@ -2403,6 +2444,9 @@ class MainActivity : Activity() {
         val textP = JSONObject().put("type", "STRING").put("description", "Text to type")
 
         val decls = JSONArray()
+            .put(fn("read_screen", "Read what is currently on the user's phone screen", JSONObject().put("reply", reply), listOf("reply")))
+            .put(fn("look_with_camera", "Open camera so Nabo can see the user or object and give feedback", JSONObject().put("question", JSONObject().put("type", "STRING").put("description", "What the user wants Nabo to look at")).put("reply", reply), listOf("question", "reply")))
+            .put(fn("control_call", "Answer or reject an incoming phone call", JSONObject().put("action", JSONObject().put("type", "STRING").put("description", "answer or reject")).put("reply", reply), listOf("action", "reply")))
             .put(fn("set_alarm", "Set alarm at specific time", JSONObject().put("hour", hour).put("minute", minute).put("label", label).put("reply", reply), listOf("hour", "minute", "reply")))
             .put(fn("set_alarm_in", "Set alarm/timer in X minutes", JSONObject().put("minutes", minutes).put("label", label).put("reply", reply), listOf("minutes", "reply")))
             .put(fn("schedule_task", "Schedule task reminder", JSONObject().put("task", JSONObject().put("type", "STRING")).put("hour", hour).put("minute", minute).put("in_minutes", minutes).put("reply", reply), listOf("task", "reply")))
