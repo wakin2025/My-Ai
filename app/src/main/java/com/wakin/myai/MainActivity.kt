@@ -118,6 +118,7 @@ class MainActivity : Activity() {
             "User jodi camera diye nijek dekhte bole (jemon 'amake dekho', 'ei jama ta kamon lagche', 'look at me', 'camera diye dekho'), tahole look_with_camera call koro. " +
             "User jodi incoming call dhorbe ba katbe bole ('call kete dao', 'reject koro', 'call dhoro', 'answer call'), tahole control_call call koro. " +
             "User jodi screen-e ki ache jante chay ar screen context khali thake, tahole read_screen call koro. " +
+            "User jodi screen scroll korte, porer reel/video te jete, like dite ba comment korte bole ('niche scroll koro', 'porer reel e jao', 'like koro', 'comment koro ...'), tahole screen_action call koro (action: scroll_down / scroll_up / next_reel / prev_reel / like / comment, text: comment text if commenting). " +
             "Contact-er naam Bangla-e bolle name_alt-e English banan, English-e bolle Bangla banan dao. " +
             "User 'X minute por' ba 'ekhon theke' bolle schedule_whatsapp-e shudhu in_minutes dao. " +
             "User kono app khulte bolle open_app, kono app-e kichu search korte bolle search_in_app, " +
@@ -2029,7 +2030,7 @@ class MainActivity : Activity() {
                         "type_text", "make_call", "toggle_torch", "set_volume",
                         "add_calendar_event", "compose_email", "maps_navigate", "open_drive",
                         "send_whatsapp_now", "send_sms_now", "send_social_message",
-                        "look_with_camera", "control_call"
+                        "look_with_camera", "control_call", "screen_action"
                     ) && r.second.isNotEmpty()
                 ) {
                     silent = true
@@ -2080,6 +2081,19 @@ class MainActivity : Activity() {
                     CallControlHelper.arm(act)
                     runOnUiThread { handler.postDelayed({ moveTaskToBack(true) }, 300) }
                     Pair("", "Call action: $act")
+                }
+            }
+            "screen_action" -> {
+                val act = a.optString("action", "scroll_down")
+                val txt = a.optString("text", "")
+                if (!isAccessibilityOn()) {
+                    runOnUiThread { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                    Pair("এই কাজটা করতে আগে অ্যাক্সেসিবিলিটি চালু করো।", "Enable Accessibility")
+                } else {
+                    ScreenActionHelper.arm(act, txt)
+                    wakeMode = false; continuousMode = false
+                    runOnUiThread { handler.postDelayed({ moveTaskToBack(true) }, 300) }
+                    Pair("", "Screen Action: $act")
                 }
             }
             "set_alarm" -> {
@@ -2447,6 +2461,7 @@ class MainActivity : Activity() {
             .put(fn("read_screen", "Read what is currently on the user's phone screen", JSONObject().put("reply", reply), listOf("reply")))
             .put(fn("look_with_camera", "Open camera so Nabo can see the user or object and give feedback", JSONObject().put("question", JSONObject().put("type", "STRING").put("description", "What the user wants Nabo to look at")).put("reply", reply), listOf("question", "reply")))
             .put(fn("control_call", "Answer or reject an incoming phone call", JSONObject().put("action", JSONObject().put("type", "STRING").put("description", "answer or reject")).put("reply", reply), listOf("action", "reply")))
+            .put(fn("screen_action", "Scroll screen, go to next/previous reel, like a post/video, or comment on current screen", JSONObject().put("action", JSONObject().put("type", "STRING").put("description", "scroll_down, scroll_up, next_reel, prev_reel, like, or comment")).put("text", JSONObject().put("type", "STRING").put("description", "Comment text when action is comment")).put("reply", reply), listOf("action", "reply")))
             .put(fn("set_alarm", "Set alarm at specific time", JSONObject().put("hour", hour).put("minute", minute).put("label", label).put("reply", reply), listOf("hour", "minute", "reply")))
             .put(fn("set_alarm_in", "Set alarm/timer in X minutes", JSONObject().put("minutes", minutes).put("label", label).put("reply", reply), listOf("minutes", "reply")))
             .put(fn("schedule_task", "Schedule task reminder", JSONObject().put("task", JSONObject().put("type", "STRING")).put("hour", hour).put("minute", minute).put("in_minutes", minutes).put("reply", reply), listOf("task", "reply")))
