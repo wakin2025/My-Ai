@@ -3,6 +3,7 @@ package com.wakin.myai
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
+import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import java.util.Locale
 
@@ -36,16 +37,19 @@ object VancedHelper {
     fun tryPlayFirstResult(service: AccessibilityService, root: AccessibilityNodeInfo?, song: String): Boolean {
         if (root == null) return false
         val now = System.currentTimeMillis()
-        if (now - lastVideoClick < 2500L) return false
+        if (now - lastVideoClick < 2200L) return false
 
-        val keys = song.lowercase(Locale.ROOT).split(Regex("\\s+")).filter { it.length >= 3 }
+        val keys = song.lowercase(Locale.ROOT).split(Regex("\\s+")).filter { it.length >= 2 }
         val videoNode = findNode(root) { n ->
             val txt = ((n.text?.toString() ?: "") + " " + (n.contentDescription?.toString() ?: "")).lowercase(Locale.ROOT)
             if (txt.isBlank()) return@findNode false
-            if (txt.contains("sponsored") || txt.contains("play now") || txt.contains("install") || txt.startsWith("ad ")) {
+            if (txt.contains("shorts") || txt.contains("sponsored") || txt.contains("play now") ||
+                txt.contains("install") || txt.startsWith("ad ")
+            ) {
                 return@findNode false
             }
-            val looksLikeVideo = txt.contains("views") || txt.contains("ago") || txt.contains("minutes") || txt.contains("seconds")
+            val looksLikeVideo = txt.contains("views") || txt.contains("ago") || txt.contains("minutes") ||
+                txt.contains("seconds") || txt.contains("official") || txt.contains("audio") || txt.contains("video")
             val matchesSong = keys.isEmpty() || keys.any { txt.contains(it) }
             looksLikeVideo && matchesSong && (n.isClickable || n.parent?.isClickable == true)
         }
@@ -55,9 +59,18 @@ object VancedHelper {
             if (clickNodeOrParent(videoNode)) return true
         }
 
+        // Home/Shorts পেজে থাকলে কখনোই অন্ধভাবে ট্যাপ করবে না
+        val isSearchScreen = findNode(root) { n ->
+            val t = (n.text?.toString() ?: "").lowercase(Locale.ROOT)
+            val d = (n.contentDescription?.toString() ?: "").lowercase(Locale.ROOT)
+            (keys.isNotEmpty() && keys.any { t.contains(it) }) || d.contains("clear") || d.contains("navigate up")
+        } != null
+
+        if (!isSearchScreen || Build.VERSION.SDK_INT < 24) return false
+
         val dm = service.resources.displayMetrics
         val x = dm.widthPixels * 0.50f
-        val y = dm.heightPixels * 0.25f
+        val y = dm.heightPixels * 0.28f
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, 80))
