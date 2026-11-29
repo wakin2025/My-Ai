@@ -72,6 +72,7 @@ object AutoTask {
     @Volatile var readyAt = 0L
     @Volatile var lastClick = 0L
     @Volatile var switchedMusicTab = false
+    @Volatile var playTapCount = 0
 
     fun armSearch(pkg: String, query: String) {
         mode = "search"
@@ -81,6 +82,7 @@ object AutoTask {
         until = System.currentTimeMillis() + 18_000L
         lastClick = 0L
         switchedMusicTab = false
+        playTapCount = 0
     }
 
     fun armType(t: String) {
@@ -91,6 +93,7 @@ object AutoTask {
         until = System.currentTimeMillis() + 15_000L
         lastClick = 0L
         switchedMusicTab = false
+        playTapCount = 0
     }
 
     fun armPlayResult(pkg: String, query: String) {
@@ -99,9 +102,10 @@ object AutoTask {
         text = query
         val now = System.currentTimeMillis()
         readyAt = now + 2200L
-        until = now + 28_000L
+        until = now + 32_000L
         lastClick = 0L
         switchedMusicTab = false
+        playTapCount = 0
     }
 
     fun armSearchAndPlay(pkg: String, query: String) {
@@ -109,9 +113,10 @@ object AutoTask {
         targetPkg = pkg
         text = query
         readyAt = 0L
-        until = System.currentTimeMillis() + 30_000L
+        until = System.currentTimeMillis() + 34_000L
         lastClick = 0L
         switchedMusicTab = false
+        playTapCount = 0
     }
 
     fun isActive() = mode.isNotEmpty() && System.currentTimeMillis() < until
@@ -122,6 +127,7 @@ object AutoTask {
         text = ""
         until = 0L
         switchedMusicTab = false
+        playTapCount = 0
     }
 }
 
@@ -284,7 +290,6 @@ object AppHelper {
             } else ""
         }
 
-        // Vanced, PLAYit বা অন্য যেকোনো অ্যাপে সরাসরি অ্যাপ খুলে সার্চ করে প্লে করবে (Unsupported URL আসবে না)
         val launch = ctx.packageManager.getLaunchIntentForPackage(app.pkg) ?: return ""
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         AutoTask.armSearchAndPlay(app.pkg, q)
@@ -778,8 +783,17 @@ class WaSendService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val rootNow = rootInActiveWindow
+
+        // যেকোনো অ্যাপে থাকা অবস্থায় স্ক্রিনের লেখা ব্যাকগ্রাউন্ডে মনে রাখবে
+        ScreenReaderHelper.capture(rootNow, packageName)
+
+        // ইনকামিং কল রিসিভ বা রিজেক্ট কন্ট্রোল
+        if (CallControlHelper.tryHandle(this, rootNow)) return
+
+        // যেকোনো অ্যাপে অ্যাড এলে সাথে সাথে ক্যানসেল করবে
         val activeTarget = if (AutoTask.isActive()) AutoTask.targetPkg else ""
-        if (VancedHelper.tryDismissAd(this, rootInActiveWindow, activeTarget)) {
+        if (VancedHelper.tryDismissAd(this, rootNow, activeTarget)) {
             if (AutoTask.isActive()) schedulePlayRetry(700L)
             return
         }
@@ -793,13 +807,12 @@ class WaSendService : AccessibilityService() {
             handleAutoTask()
         }
         if (SocialMsgTask.isActive()) {
-            val r = rootInActiveWindow
-            if (r != null && !isActualLockScreen(r)) {
-                SocialMsgTask.handle(this, r, handler)
+            if (rootNow != null && !isActualLockScreen(rootNow)) {
+                SocialMsgTask.handle(this, rootNow, handler)
             }
         }
         if (!WishState.isPending()) return
-        val root = rootInActiveWindow ?: return
+        val root = rootNow ?: return
         val pkg = root.packageName?.toString() ?: ""
         if (!pkg.startsWith("com.whatsapp")) return
 
@@ -881,6 +894,13 @@ class WaSendService : AccessibilityService() {
 
         if (mode == "play_result") {
             if (AutoTask.targetPkg.isNotEmpty() && pkg != AutoTask.targetPkg) return
+
+            // ভিডিও অলরেডি প্লে হয়ে গেলে টাস্ক শেষ
+            if (AutoTask.playTapCount > 0 && VancedHelper.isVideoAlreadyPlaying(root)) {
+                AutoTask.clear()
+                return
+            }
+
             val now = System.currentTimeMillis()
             if (now < AutoTask.readyAt) {
                 schedulePlayRetry((AutoTask.readyAt - now) + 150L)
@@ -893,7 +913,6 @@ class WaSendService : AccessibilityService() {
                 return
             }
 
-            // যদি সার্চ বক্স খোলা থাকে আর নিচে সাজেশন লিস্ট দেখায়, তাহলে প্রথম সাজেশনে ক্লিক করবে
             val openEdit = findEditable(root, 0)
             if (openEdit != null) {
                 val sugg = findFirstSuggestion(root, text, 0)
@@ -917,18 +936,26 @@ class WaSendService : AccessibilityService() {
                 }
             }
 
+            if (pkg.contains("vanced", true) || pkg.contains("youtube", true)) {
+                if (VancedHelper.tryPlayFirstResult(this, root, text)) {
+                    AutoTask.playTapCount++
+                    if (AutoTask.playTapCount >= 3) {
+                        AutoTask.clear()
+                    } else {
+                        AutoTask.readyAt = System.currentTimeMillis() + 2200L
+                        schedulePlayRetry(2400L)
+                    }
+                    return
+                }
+                schedulePlayRetry(900L)
+                return
+            }
+
             val item = findMatchingResult(root, text, 0)
             if (item != null) {
                 AutoTask.clear()
                 item.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 return
-            }
-
-            if (pkg.contains("vanced", true) || pkg.contains("youtube", true)) {
-                if (VancedHelper.tryPlayFirstResult(this, root, text)) {
-                    AutoTask.clear()
-                    return
-                }
             }
             schedulePlayRetry(1000L)
             return
@@ -946,8 +973,7 @@ class WaSendService : AccessibilityService() {
         if (mode == "search" || mode == "search_and_play") {
             if (AutoTask.targetPkg.isNotEmpty() && pkg != AutoTask.targetPkg) return
 
-            // PLAYit বা অন্য প্লেয়ারে গানটা যদি সামনেই স্ক্রিনে থাকে, সরাসরি প্লে করবে!
-            if (mode == "search_and_play") {
+            if (mode == "search_and_play" && !pkg.contains("vanced", true) && !pkg.contains("youtube", true)) {
                 val directHit = findMatchingResult(root, text, 0)
                 if (directHit != null) {
                     AutoTask.clear()
@@ -963,7 +989,7 @@ class WaSendService : AccessibilityService() {
                     val target = AutoTask.targetPkg
                     if (wantPlay) {
                         AutoTask.armPlayResult(target, text)
-                        schedulePlayRetry(1800L)
+                        schedulePlayRetry(2000L)
                     } else {
                         AutoTask.clear()
                     }
