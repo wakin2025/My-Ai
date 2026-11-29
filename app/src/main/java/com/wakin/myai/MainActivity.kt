@@ -1086,8 +1086,9 @@ class MainActivity : Activity() {
                     if (code !in listOf(-1, 429, 500, 503, 504)) throw Exception(lastErr)
                 }
                 val reply = finalReply ?: throw Exception(lastErr)
-                if (reply.text.isNotEmpty()) {
-                    history.put(message("model", reply.text))
+                val modelRecord = reply.text.ifEmpty { reply.note }
+                if (modelRecord.isNotEmpty()) {
+                    history.put(message("model", modelRecord))
                 }
                 saveHistorySafe()
                 CanvasHelper.update("Study_Solution", reply.text)
@@ -1745,6 +1746,18 @@ class MainActivity : Activity() {
             return
         }
 
+        val timeKeywords = listOf("কয়টা বাজে", "কয়টা বাজে", "সময় কত", "সময় কত", "koita baje", "koyta baje", "what time")
+        if (timeKeywords.any { lower.contains(it) }) {
+            val shouldSpeak = speakReply
+            input.setText("")
+            addMessage("user", text)
+            val nowTime = SimpleDateFormat("hh:mm a", Locale.ENGLISH).format(Date())
+            val replyText = "এখন সময় $nowTime।"
+            addMessage("ai", replyText)
+            if (shouldSpeak) speak(replyText) else onSpeakFinished()
+            return
+        }
+
         val offline = OfflineCommandHelper.tryHandle(this, text)
         if (offline != null) {
             val shouldSpeak = speakReply
@@ -1774,8 +1787,9 @@ class MainActivity : Activity() {
         thread {
             try {
                 val reply = callGemini(key)
-                if (reply.text.isNotEmpty()) {
-                    history.put(message("model", reply.text))
+                val modelRecord = reply.text.ifEmpty { reply.note }
+                if (modelRecord.isNotEmpty()) {
+                    history.put(message("model", modelRecord))
                 }
                 saveHistorySafe()
                 if (reply.text.length > 150) {
