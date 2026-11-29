@@ -241,8 +241,7 @@ object AppHelper {
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             ctx.startActivity(i)
             return "Google-e search: $q"
-   
-        if (ScreenActionHelper.tryHandle(this, rootNow, handler)) return
+        }
 
         if (combined.contains("play store") || combined.contains("playstore") || combined.contains("প্লে স্টোর")) {
             val i = Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=" + Uri.encode(q)))
@@ -792,6 +791,9 @@ class WaSendService : AccessibilityService() {
         // ইনকামিং কল রিসিভ বা রিজেক্ট কন্ট্রোল
         if (CallControlHelper.tryHandle(this, rootNow)) return
 
+        // স্ক্রল, নেক্সট রিল, লাইক ও কমেন্ট কন্ট্রোল
+        if (ScreenActionHelper.tryHandle(this, rootNow, handler)) return
+
         // যেকোনো অ্যাপে অ্যাড এলে সাথে সাথে ক্যানসেল করবে
         val activeTarget = if (AutoTask.isActive()) AutoTask.targetPkg else ""
         if (VancedHelper.tryDismissAd(this, rootNow, activeTarget)) {
@@ -896,7 +898,6 @@ class WaSendService : AccessibilityService() {
         if (mode == "play_result") {
             if (AutoTask.targetPkg.isNotEmpty() && pkg != AutoTask.targetPkg) return
 
-            // ভিডিও অলরেডি প্লে হয়ে গেলে টাস্ক শেষ
             if (AutoTask.playTapCount > 0 && VancedHelper.isVideoAlreadyPlaying(root)) {
                 AutoTask.clear()
                 return
