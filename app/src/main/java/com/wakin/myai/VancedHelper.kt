@@ -12,6 +12,7 @@ object VancedHelper {
 
     private var lastAdClick = 0L
     private var lastVideoClick = 0L
+    private val DURATION_REGEX = Regex("\\b\\d{1,2}:\\d{2}\\b")
 
     private val ALWAYS_AD_LABELS = listOf(
         "skip ad", "skip ads", "skip video", "close ad",
@@ -30,14 +31,12 @@ object VancedHelper {
         val now = System.currentTimeMillis()
         if (now - lastAdClick < 550L) return false
 
-        // অ্যাডের কারণে ভুল করে Play Store খুলে গেলে সাথে সাথে Back চাপবে
         if (targetPkg.isNotEmpty() && targetPkg != "com.android.vending" && pkg == "com.android.vending") {
             lastAdClick = now
             service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
             return true
         }
 
-        // ১) সরাসরি Skip Ad / Close Ad বাটন খুঁজবে
         val directAdBtn = findNode(root) { n ->
             if (!n.isVisibleToUser) return@findNode false
             val t = (n.text?.toString() ?: "").trim().lowercase(Locale.ROOT)
@@ -50,16 +49,13 @@ object VancedHelper {
             return clickNodeOrParent(directAdBtn)
         }
 
-        // ২) স্ক্রিনে যদি Ad / Sponsored / Explore(AD) লেখা থাকে, তাহলে Close/X/Skip বাটন কাটবে
-        val screenHasAd = hasAdMarker(root, 0)
-        if (screenHasAd) {
+        if (hasAdMarker(root, 0)) {
             val ctxBtn = findNode(root) { n ->
                 if (!n.isVisibleToUser) return@findNode false
                 val t = (n.text?.toString() ?: "").trim().lowercase(Locale.ROOT)
                 val d = (n.contentDescription?.toString() ?: "").trim().lowercase(Locale.ROOT)
                 if (d.contains("miniplayer") || d.contains("clear") || d.contains("search")) return@findNode false
-                val isClose = (t in CONTEXT_AD_LABELS || d in CONTEXT_AD_LABELS)
-                isClose && (n.isClickable || n.parent?.isClickable == true)
+                (t in CONTEXT_AD_LABELS || d in CONTEXT_AD_LABELS) && (n.isClickable || n.parent?.isClickable == true)
             }
             if (ctxBtn != null) {
                 lastAdClick = now
@@ -85,19 +81,44 @@ object VancedHelper {
         return false
     }
 
+    fun isVideoAlreadyPlaying(root: AccessibilityNodeInfo?): Boolean {
+        if (root == null) return false
+        return findNode(root) { n ->
+            if (!n.isVisibleToUser) return@findNode false
+            val t = (n.text?.toString() ?: "").lowercase(Locale.ROOT)
+            val d = (n.contentDescription?.toString() ?: "").lowercase(Locale.ROOT)
+            d.contains("pause video") || d.contains("minimize") || d.contains("enter fullscreen") ||
+                t == "subscribe" || d.contains("like this video")
+        } != null
+    }
+
+    fun hasVideoResultsLoaded(root: AccessibilityNodeInfo?): Boolean {
+        if (root == null) return false
+        return findNode(root) { n ->
+            if (!n.isVisibleToUser || n.isEditable) return@findNode false
+            val rect = Rect()
+            n.getBoundsInScreen(rect)
+            if (rect.top < 220) return@findNode false
+            val s = ((n.text?.toString() ?: "") + " " + (n.contentDescription?.toString() ?: "")).lowercase(Locale.ROOT)
+            s.contains("views") || s.contains("ago") || DURATION_REGEX.containsMatchIn(s)
+        } != null
+    }
+
     fun tryPlayFirstResult(service: AccessibilityService, root: AccessibilityNodeInfo?, song: String): Boolean {
         if (root == null) return false
         val now = System.currentTimeMillis()
-        if (now - lastVideoClick < 2000L) return false
+        if (now - lastVideoClick < 1800L) return false
+
+        // পেজ এখনো লোড না হলে ক্লিক না করে অপেক্ষা করবে
+        if (!hasVideoResultsLoaded(root)) return false
 
         val keys = song.lowercase(Locale.ROOT).split(Regex("\\s+")).filter { it.length >= 2 }
 
-        // ১) ম্যাচ করা ভিডিও নোড খুঁজবে
         val videoNode = findNode(root) { n ->
             if (!n.isVisibleToUser || n.isEditable) return@findNode false
             val rect = Rect()
             n.getBoundsInScreen(rect)
-            if (rect.top < 240 || rect.bottom > 1800) return@findNode false
+            if (rect.top < 240 || rect.bottom > 1650 || rect.height() < 35) return@findNode false
             val txt = ((n.text?.toString() ?: "") + " " + (n.contentDescription?.toString() ?: "")).lowercase(Locale.ROOT)
             if (txt.isBlank()) return@findNode false
             if (txt.contains("shorts") || txt.contains("sponsored") || txt.contains("play now") ||
@@ -105,36 +126,37 @@ object VancedHelper {
             ) {
                 return@findNode false
             }
-            val looksLikeVideo = txt.contains("views") || txt.contains("ago") || txt.contains("minutes") ||
-                txt.contains("seconds") || txt.contains("official") || txt.contains("audio") || txt.contains("video")
+            val looksLikeVideo = txt.contains("views") || txt.contains("ago") || txt.contains("official") ||
+                txt.contains("audio") || txt.contains("video") || DURATION_REGEX.containsMatchIn(txt)
             val matchesSong = keys.isEmpty() || keys.any { txt.contains(it) }
-            looksLikeVideo && matchesSong && (n.isClickable || n.parent?.isClickable == true)
+            looksLikeVideo && matchesSong
         }
 
         if (videoNode != null) {
+            val rect = Rect()
+            videoNode.getBoundsInScreen(rect)
             lastVideoClick = now
+            if (Build.VERSION.SDK_INT >= 24 && rect.width() > 60 && rect.height() > 30) {
+                tapCenter(service, rect.centerX().toFloat(), rect.centerY().toFloat())
+                return true
+            }
             if (clickNodeOrParent(videoNode)) return true
         }
 
-        // ২) সার্চ রেজাল্ট পেজে থাকলে প্রথম ভিডিওর জায়গায় ট্যাপ করবে (Home পেজে করবে না)
-        val isSearchScreen = findNode(root) { n ->
-            val t = (n.text?.toString() ?: "").lowercase(Locale.ROOT)
-            val d = (n.contentDescription?.toString() ?: "").lowercase(Locale.ROOT)
-            (keys.isNotEmpty() && keys.any { t.contains(it) }) || d.contains("clear") || d.contains("navigate up")
-        } != null
-
-        if (!isSearchScreen || Build.VERSION.SDK_INT < 24) return false
-
+        if (Build.VERSION.SDK_INT < 24) return false
         val dm = service.resources.displayMetrics
-        val x = dm.widthPixels * 0.50f
-        val y = dm.heightPixels * 0.30f
+        lastVideoClick = now
+        tapCenter(service, dm.widthPixels * 0.50f, dm.heightPixels * 0.28f)
+        return true
+    }
+
+    private fun tapCenter(service: AccessibilityService, x: Float, y: Float) {
+        if (Build.VERSION.SDK_INT < 24) return
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 80))
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 80L))
             .build()
-        lastVideoClick = now
         service.dispatchGesture(gesture, null, null)
-        return true
     }
 
     private fun clickNodeOrParent(node: AccessibilityNodeInfo): Boolean {
