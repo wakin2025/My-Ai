@@ -119,7 +119,7 @@ class MainActivity : Activity() {
             "User jodi camera diye nijek dekhte bole (jemon 'amake dekho', 'ei jama ta kamon lagche', 'look at me', 'camera diye dekho'), tahole look_with_camera call koro. " +
             "User jodi incoming call dhorbe ba katbe bole ('call kete dao', 'reject koro', 'call dhoro', 'answer call'), tahole control_call call koro. " +
             "User jodi screen-e ki ache jante chay ar screen context khali thake, tahole read_screen call koro. " +
-            "User jodi screen scroll korte, porer reel/video te jete, like dite ba comment korte bole ('niche scroll koro', 'porer reel e jao', 'like koro', 'comment koro ...'), tahole screen_action call koro (action: scroll_down / scroll_up / next_reel / prev_reel / like / comment, text: comment text if commenting). " +
+            "User jodi screen scroll korte, porer reel/video te jete, like dite, comment korte, 2nd/3rd video ba message click korte, search open/submit korte, copy/paste korte ba screen-e call button click korte bole, tahole screen_action call koro (action: scroll_down / scroll_up / next_reel / prev_reel / open_reels / like / comment / click_nth / open_search / submit_search / copy_screen / paste_text / click_call / back / home, text: comment text, index: 1-10 for click_nth). " +
             "Contact-er naam Bangla-e bolle name_alt-e English banan, English-e bolle Bangla banan dao. " +
             "User 'X minute por' ba 'ekhon theke' bolle schedule_whatsapp-e shudhu in_minutes dao. " +
             "User kono app khulte bolle open_app, kono app-e kichu search korte bolle search_in_app, " +
@@ -232,6 +232,8 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         inForeground = true
+        restoreHistory()
+        applyTheme()
         updateStatusLine()
         WakeService.instance?.pauseListening()
     }
@@ -2087,11 +2089,12 @@ class MainActivity : Activity() {
             "screen_action" -> {
                 val act = a.optString("action", "scroll_down")
                 val txt = a.optString("text", "")
+                val idx = a.optInt("index", 1)
                 if (!isAccessibilityOn()) {
                     runOnUiThread { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                     Pair("এই কাজটা করতে আগে অ্যাক্সেসিবিলিটি চালু করো।", "Enable Accessibility")
                 } else {
-                    ScreenActionHelper.arm(act, txt)
+                    ScreenActionHelper.arm(act, txt, idx)
                     wakeMode = false; continuousMode = false
                     runOnUiThread { handler.postDelayed({ moveTaskToBack(true) }, 300) }
                     Pair("", "Screen Action: $act")
@@ -2462,7 +2465,7 @@ class MainActivity : Activity() {
             .put(fn("read_screen", "Read what is currently on the user's phone screen", JSONObject().put("reply", reply), listOf("reply")))
             .put(fn("look_with_camera", "Open camera so Nabo can see the user or object and give feedback", JSONObject().put("question", JSONObject().put("type", "STRING").put("description", "What the user wants Nabo to look at")).put("reply", reply), listOf("question", "reply")))
             .put(fn("control_call", "Answer or reject an incoming phone call", JSONObject().put("action", JSONObject().put("type", "STRING").put("description", "answer or reject")).put("reply", reply), listOf("action", "reply")))
-            .put(fn("screen_action", "Scroll screen, go to next/previous reel, like a post/video, or comment on current screen", JSONObject().put("action", JSONObject().put("type", "STRING").put("description", "scroll_down, scroll_up, next_reel, prev_reel, like, or comment")).put("text", JSONObject().put("type", "STRING").put("description", "Comment text when action is comment")).put("reply", reply), listOf("action", "reply")))
+            .put(fn("screen_action", "Control current screen: scroll, reels, like, comment, click Nth video/message, open/submit search, copy/paste, or click call", JSONObject().put("action", JSONObject().put("type", "STRING").put("description", "scroll_down, scroll_up, next_reel, prev_reel, open_reels, like, comment, click_nth, open_search, submit_search, copy_screen, paste_text, click_call, back, or home")).put("text", JSONObject().put("type", "STRING").put("description", "Comment text when action is comment")).put("index", JSONObject().put("type", "INTEGER").put("description", "1-based index for click_nth")).put("reply", reply), listOf("action", "reply")))
             .put(fn("set_alarm", "Set alarm at specific time", JSONObject().put("hour", hour).put("minute", minute).put("label", label).put("reply", reply), listOf("hour", "minute", "reply")))
             .put(fn("set_alarm_in", "Set alarm/timer in X minutes", JSONObject().put("minutes", minutes).put("label", label).put("reply", reply), listOf("minutes", "reply")))
             .put(fn("schedule_task", "Schedule task reminder", JSONObject().put("task", JSONObject().put("type", "STRING")).put("hour", hour).put("minute", minute).put("in_minutes", minutes).put("reply", reply), listOf("task", "reply")))
