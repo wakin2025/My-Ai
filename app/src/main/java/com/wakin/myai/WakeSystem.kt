@@ -319,7 +319,22 @@ class WakeService : Service() {
         return START_STICKY
     }
 
-    // ভিডিও, রিল, গান অথবা ফোন/অনলাইন কল চলছে কিনা চেক করবে
+    private fun logToChat(role: String, text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        try {
+            val chatId = LifetimeChatStore.getActiveId(this)
+            val ui = ArrayList(LifetimeChatStore.loadUi(this, chatId))
+            val api = LifetimeChatStore.loadApi(this, chatId)
+            ui.add(ChatHistoryStore.UiMsg(role, clean))
+            if (role == "user" || role == "ai") {
+                val apiRole = if (role == "user") "user" else "model"
+                api.put(JSONObject().put("role", apiRole).put("parts", JSONArray().put(JSONObject().put("text", clean))))
+            }
+            LifetimeChatStore.saveChat(this, chatId, ui, api)
+        } catch (_: Exception) {}
+    }
+
     private fun isMediaOrCallActive(): Boolean {
         return try {
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -332,7 +347,6 @@ class WakeService : Service() {
         }
     }
 
-    // মাইকের বারবার বিপ সাউন্ড বন্ধ রাখার জন্য
     private fun muteSystemBeepBriefly() {
         try {
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -518,10 +532,8 @@ class WakeService : Service() {
             if (bgActiveMode) return@post
             stopVoskOnly()
             bgActiveMode = true
-            // রিল/ভিডিও/গান বা কল চলাকালীন ডাকলে শুধু ১টা কমান্ড নিয়েই আবার চুপ হয়ে যাবে
             singleCommandMode = isMediaOrCallActive()
             acquireListenLock()
-            // শুধু শুরুতে ১ বার সাউন্ড হবে
             try { ToneGenerator(AudioManager.STREAM_MUSIC, 75).startTone(ToneGenerator.TONE_PROP_ACK, 130) } catch (_: Exception) {}
             updateNotification(
                 if (singleCommandMode) "Nabo Shunchi (1 command)..."
@@ -548,7 +560,6 @@ class WakeService : Service() {
         singleCommandMode = false
         stopBgMic()
         if (!silent) {
-            // বন্ধ হওয়ার সময় ১ বার সাউন্ড হবে
             try { ToneGenerator(AudioManager.STREAM_MUSIC, 75).startTone(ToneGenerator.TONE_PROP_NACK, 150) } catch (_: Exception) {}
         }
         updateNotification("'Nabo' bolle abar jagbo...")
@@ -569,7 +580,6 @@ class WakeService : Service() {
         if (!alive || !bgActiveMode || paused) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) return
 
-        // যদি রিল/ভিডিও/গান বা কল চালু হয়ে যায় (এবং সিঙ্গেল কমান্ড মোড না হয়), তবে মাইক নিজেই চুপ হয়ে যাবে
         if (!singleCommandMode && isMediaOrCallActive()) {
             exitBgActiveMode(silent = true)
             return
@@ -607,7 +617,6 @@ class WakeService : Service() {
                 }
                 if (!alive || !bgActiveMode || paused) return
 
-                // রিল/ভিডিও/গান চালু হলে বা সিঙ্গেল কমান্ড শেষ হলে মাইক বন্ধ করে ওয়েক-ওয়ার্ডে ফিরে যাবে
                 if (singleCommandMode || enteredMedia || isMediaOrCallActive()) {
                     exitBgActiveMode(silent = true)
                 } else {
@@ -631,21 +640,109 @@ class WakeService : Service() {
         r.startListening(intent)
     }
 
-    // রিটার্ন true মানে ভিডিও/রিল/গান চালু হয়েছে, তাই মাইক চুপ হয়ে যাবে
+    private fun extractOrdinal(low: String): Int {
+        return when {
+            low.contains("1st") || low.contains("first") || low.contains("প্রথম") || low.contains("১ম") || low.contains("১ নাম্বার") -> 1
+            low.contains("2nd") || low.contains("second") || low.contains("দ্বিতীয়") || low.contains("দ্বিতীয়") || low.contains("২য়") || low.contains("২ নাম্বার") -> 2
+            low.contains("3rd") || low.contains("third") || low.contains("তৃতীয়") || low.contains("তৃতীয়") || low.contains("৩য়") || low.contains("৩ নাম্বার") -> 3
+            low.contains("4th") || low.contains("fourth") || low.contains("চতুর্থ") || low.contains("৪র্থ") || low.contains("৪ নাম্বার") -> 4
+            low.contains("5th") || low.contains("fifth") || low.contains("পঞ্চম") || low.contains("৫ম") || low.contains("৫ নাম্বার") -> 5
+            else -> 0
+        }
+    }
+
+    private fun extractSongName(raw: String): String {
+        var s = raw
+        val strip = listOf(
+            "ইউটিউবে", "ইউটিউব", "youtube e", "youtube", "ভ্যান্সড", "vanced", "প্লেইট", "playit",
+            "গানটা", "গানটি", "গান", "ভিডিওটা", "ভিডিও", "প্লে করো", "প্লে কর", "প্লে", "চালাও", "play koro", "play"
+        )
+        for (w in strip) {
+            s = s.replace(Regex("(?i)$w"), " ")
+        }
+        s = s.replace(Regex("\\s+"), " ").trim()
+        // কমন ভয়েস-টু-টেক্সট কারেকশন
+        val low = s.lowercase(Locale.ROOT)
+        return when {
+            low == "চলো" || low == "cholo" -> "Choo Lo"
+            low.contains("আগে তুমি কভি") || low.contains("আগে তুম কভি") || low.contains("agoge tum") -> "Aaoge Tum Kabhi"
+            else -> s
+        }
+    }
+
     private fun handleBgCommand(raw: String): Boolean {
         val low = raw.lowercase(Locale.ROOT)
         updateNotification("Shunechi: $raw")
+        logToChat("user", raw)
 
-        // ১) ঘুম / বন্ধ / থামো বললে ব্যাকগ্রাউন্ড মোড বন্ধ করবে
+        // ১) ঘুম / বন্ধ / থামো
         val stopWords = listOf("ঘুমাও", "বন্ধ হও", "বন্ধ করো", "থামো", "চুপ করো", "ghumao", "gumaow", "bondho", "thamo", "stop")
         if (stopWords.any { low.contains(it) }) {
+            logToChat("note", "Background mic stopped")
             exitBgActiveMode(silent = false)
             return false
         }
 
-        // ২) Facebook / Instagram / YouTube / WhatsApp সরাসরি খুলবে
+        // ২) ডিরেক্ট গান বা ভিডিও প্লে (আগে ইউটিউব শুধু ওপেন হয়ে আটকে যেত—এখন সরাসরি প্লে হবে!)
+        val wantsPlay = low.contains("প্লে") || low.contains("play") || low.contains("চালাও")
+        if (wantsPlay && (low.contains("গান") || low.contains("song") || low.contains("ইউটিউব") || low.contains("youtube") || low.contains("ভ্যান্সড") || low.contains("vanced") || low.contains("playit"))) {
+            val song = extractSongName(raw)
+            if (song.isNotEmpty()) {
+                val appList = when {
+                    low.contains("vanced") || low.contains("ভ্যান্সড") -> listOf("vanced")
+                    low.contains("playit") || low.contains("প্লেইট") -> listOf("playit")
+                    else -> listOf("youtube")
+                }
+                val note = AppHelper.playSong(this, appList, song)
+                logToChat("note", note.ifEmpty { "Play: $song" })
+                return true
+            }
+        }
+
+        // ৩) N-তম ভিডিও / মেসেজ / আইটেম ক্লিক (যেমন: "২য় ভিডিওটা প্লে করো", "২য় মেসেজটা খোলো")
+        val ord = extractOrdinal(low)
+        if (ord > 0 && (low.contains("ভিডিও") || low.contains("video") || low.contains("মেসেজ") || low.contains("message") || low.contains("টা") || low.contains("খোলো") || low.contains("প্লে") || low.contains("play"))) {
+            ScreenActionHelper.arm("click_nth", "", ord)
+            logToChat("note", "Clicked item #$ord")
+            return low.contains("ভিডিও") || low.contains("video") || low.contains("প্লে") || low.contains("play")
+        }
+
+        // ৪) ধাপে ধাপে সার্চ: "সার্চ-এ লেখো ..." / "সার্চ-এ যাও" / "সার্চ করো"
+        if (low.contains("সার্চ-এ লেখো") || low.contains("সার্চে লেখো") || low.contains("search e lekho") || low.contains("লেখো")) {
+            val toType = raw.replace(Regex("(?i)(সার্চ-এ লেখো|সার্চে লেখো|search e lekho|লেখো|lekho)"), "").trim()
+            if (toType.isNotEmpty()) {
+                ScreenActionHelper.arm("type_text", toType)
+                logToChat("note", "Typed: $toType")
+                return false
+            }
+        }
+        if (low.contains("সার্চ-এ যাও") || low.contains("সার্চে যাও") || low.contains("search e jaw") || low.contains("search e jao")) {
+            ScreenActionHelper.arm("open_search")
+            logToChat("note", "Opened Search")
+            return false
+        }
+        if (low == "সার্চ করো" || low == "সার্চ কর" || low == "search koro" || low == "search") {
+            ScreenActionHelper.arm("submit_search")
+            logToChat("note", "Submitted Search")
+            return false
+        }
+
+        // ৫) কপি / পেস্ট
+        if (low.contains("কপি") || low.contains("copy")) {
+            ScreenActionHelper.arm("copy_screen")
+            logToChat("note", "Screen text copied")
+            return false
+        }
+        if (low.contains("পেস্ট") || low.contains("paste")) {
+            ScreenActionHelper.arm("paste_text")
+            logToChat("note", "Pasted from clipboard")
+            return false
+        }
+
+        // ৬) অ্যাপ খোলা
         if (low.contains("ফেসবুক") || low.contains("facebook")) {
             AppHelper.openApp(this, listOf("facebook"))
+            logToChat("note", "Opened Facebook")
             if (low.contains("রিল") || low.contains("reel")) {
                 handler.postDelayed({ ScreenActionHelper.arm("open_reels") }, 1500L)
                 return true
@@ -654,6 +751,7 @@ class WakeService : Service() {
         }
         if (low.contains("ইনস্টাগ্রাম") || low.contains("instagram") || low.contains("insta")) {
             AppHelper.openApp(this, listOf("instagram"))
+            logToChat("note", "Opened Instagram")
             if (low.contains("রিল") || low.contains("reel")) {
                 handler.postDelayed({ ScreenActionHelper.arm("open_reels") }, 1500L)
                 return true
@@ -662,35 +760,47 @@ class WakeService : Service() {
         }
         if (low.contains("ইউটিউব") || low.contains("youtube")) {
             AppHelper.openApp(this, listOf("youtube"))
-            return true
+            logToChat("note", "Opened YouTube")
+            return false
         }
         if (low.contains("হোয়াটসঅ্যাপ") || low.contains("হোয়াটসঅ্যাপ") || low.contains("whatsapp")) {
             AppHelper.openApp(this, listOf("whatsapp"))
+            logToChat("note", "Opened WhatsApp")
+            return false
+        }
+        if (low.contains("মেসেঞ্জার") || low.contains("messenger")) {
+            AppHelper.openApp(this, listOf("messenger"))
+            logToChat("note", "Opened Messenger")
             return false
         }
 
-        // ৩) রিল-এ ঢোকা, পরের রিল, আগের রিল, স্ক্রল, লাইক, কমেন্ট
+        // ৭) রিল, স্ক্রল, লাইক, কমেন্ট, ব্যাক, হোম
         if (low.contains("পরের রিল") || low.contains("নেক্সট রিল") || low.contains("porer reel") || low.contains("next reel") ||
             low.contains("নিচে স্ক্রল") || low.contains("niche scroll") || low.contains("scroll down")
         ) {
             ScreenActionHelper.arm("next_reel")
+            logToChat("note", "Next Reel / Scroll Down")
             return true
         }
         if (low.contains("আগের রিল") || low.contains("উপরে স্ক্রল") || low.contains("ager reel") || low.contains("scroll up")) {
             ScreenActionHelper.arm("prev_reel")
+            logToChat("note", "Previous Reel / Scroll Up")
             return true
         }
         if (low.contains("রিল") || low.contains("reel")) {
             ScreenActionHelper.arm("open_reels")
+            logToChat("note", "Opened Reels")
             return true
         }
         if (low.contains("লাইক") || low.contains("like")) {
             ScreenActionHelper.arm("like")
+            logToChat("note", "Liked")
             return isMediaOrCallActive()
         }
         if (low.contains("কমেন্ট") || low.contains("comment")) {
             val txt = raw.replace(Regex("(?i)(কমেন্ট করো|কমেন্ট|comment koro|comment)"), "").trim().ifEmpty { "অসাধারণ!" }
             ScreenActionHelper.arm("comment", txt)
+            logToChat("note", "Comment: $txt")
             return isMediaOrCallActive()
         }
         if (low.contains("ব্যাক") || low.contains("পিছনে") || low.contains("back")) {
@@ -702,21 +812,32 @@ class WakeService : Service() {
             return false
         }
 
-        // ৪) কল রিসিভ বা রিজেক্ট
+        // ৮) কল কন্ট্রোল (চ্যাটের ভেতর থেকে কল করা বা ইনকামিং কল ধরা/কাটা)
         if (low.contains("কল কাট") || low.contains("কল কেটে") || low.contains("রিজেক্ট") || low.contains("reject")) {
             CallControlHelper.arm("reject")
+            logToChat("note", "Call Rejected")
             return false
         }
         if (low.contains("কল ধর") || low.contains("রিসিভ") || low.contains("answer")) {
             CallControlHelper.arm("answer")
+            logToChat("note", "Call Answered")
+            return true
+        }
+        if (low.contains("কল করো") || low.contains("কল দাও") || low.contains("call koro") || low.contains("call dao")) {
+            ScreenActionHelper.arm("click_call")
+            logToChat("note", "Calling on current screen")
             return true
         }
 
-        // ৫) স্ক্রিনে কী লেখা আছে পড়া
+        // ৯) স্ক্রিনে কী লেখা আছে পড়া
         if (low.contains("স্ক্রিন") || low.contains("সামনে কি") || low.contains("সামনে কী") || low.contains("screen")) {
             val s = ScreenReaderHelper.getScreenSummary()
-            if (s.isNotEmpty()) speakBg(s.take(180)) else speakBg("স্ক্রিনে কোনো লেখা পাইনি।")
+            val reply = if (s.isNotEmpty()) s.take(220) else "স্ক্রিনে কোনো লেখা পাইনি।"
+            logToChat("ai", reply)
+            speakBg(reply)
+            return false
         }
+
         return false
     }
 
