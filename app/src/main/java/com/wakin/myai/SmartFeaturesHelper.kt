@@ -2,6 +2,9 @@ package com.wakin.myai
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
@@ -67,13 +70,15 @@ object ScreenActionHelper {
 
     @Volatile var pendingAction = ""
     @Volatile var commentText = ""
+    @Volatile var targetIndex = 1
     @Volatile var pendingUntil = 0L
     @Volatile var readyAt = 0L
     @Volatile var stage = 0
 
-    fun arm(action: String, text: String = "") {
+    fun arm(action: String, text: String = "", index: Int = 1) {
         pendingAction = action.trim().lowercase(Locale.ROOT)
         commentText = text.trim()
+        targetIndex = maxOf(1, index)
         val now = System.currentTimeMillis()
         readyAt = now + 450L
         pendingUntil = now + 15_000L
@@ -85,6 +90,7 @@ object ScreenActionHelper {
     fun clear() {
         pendingAction = ""
         commentText = ""
+        targetIndex = 1
         pendingUntil = 0L
         stage = 0
     }
@@ -116,6 +122,96 @@ object ScreenActionHelper {
                     return true
                 }
                 return false
+            }
+            "open_search" -> {
+                val btn = findButton(root, listOf("search", "খুঁজুন", "সার্চ"), listOf("voice", "clear"), 0)
+                if (btn != null) {
+                    clear()
+                    clickNode(service, btn)
+                    return true
+                }
+                return false
+            }
+            "type_text" -> {
+                val edit = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
+                    ?: findEditable(root, 0) ?: return false
+                edit.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                edit.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                val args = Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, commentText)
+                }
+                if (edit.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                    clear()
+                    return true
+                }
+                return false
+            }
+            "submit_search" -> {
+                val sugg = findNthItem(root, 1, 180, 750)
+                if (sugg != null) {
+                    clear()
+                    clickNode(service, sugg)
+                    return true
+                }
+                val btn = findButton(root, listOf("search", "go", "done", "খুঁজুন"), listOf("voice", "clear"), 0)
+                if (btn != null) {
+                    clear()
+                    clickNode(service, btn)
+                    return true
+                }
+                clear()
+                return true
+            }
+            "click_nth" -> {
+                val item = findNthItem(root, targetIndex, 240, 1850)
+                if (item != null) {
+                    clear()
+                    clickNode(service, item)
+                    return true
+                }
+                return false
+            }
+            "click_call" -> {
+                val btn = findButton(
+                    root,
+                    listOf("voice call", "audio call", "call", "কল", "video call"),
+                    listOf("end", "reject", "decline", "missed"),
+                    0
+                )
+                if (btn != null) {
+                    clear()
+                    clickNode(service, btn)
+                    return true
+                }
+                return false
+            }
+            "copy_screen" -> {
+                val txt = ScreenReaderHelper.lastText
+                if (txt.isNotBlank()) {
+                    try {
+                        val cm = service.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("Nabo", txt))
+                    } catch (_: Exception) {}
+                }
+                clear()
+                return true
+            }
+            "paste_text" -> {
+                val edit = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
+                    ?: findEditable(root, 0) ?: return false
+                val clip = try {
+                    val cm = service.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.primaryClip?.getItemAt(0)?.coerceToText(service)?.toString() ?: ""
+                } catch (_: Exception) { "" }
+                if (clip.isNotEmpty()) {
+                    edit.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                    val args = Bundle().apply {
+                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, clip)
+                    }
+                    edit.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                }
+                clear()
+                return true
             }
             "scroll_down", "next_reel" -> {
                 clear()
@@ -192,6 +288,28 @@ object ScreenActionHelper {
             }
         }
         return false
+    }
+
+    private fun findNthItem(root: AccessibilityNodeInfo, index: Int, minTop: Int, maxBottom: Int): AccessibilityNodeInfo? {
+        val items = ArrayList<Pair<Int, AccessibilityNodeInfo>>()
+        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
+            if (n == null || depth > 20) return
+            if (n.isVisibleToUser && n.isClickable && !n.isEditable) {
+                val r = Rect()
+                n.getBoundsInScreen(r)
+                val label = ((n.text?.toString() ?: "") + " " + (n.contentDescription?.toString() ?: "")).lowercase(Locale.ROOT)
+                val isAd = label.contains("sponsored") || label.contains("install") || label.contains("showing results")
+                if (!isAd && r.top >= minTop && r.bottom <= maxBottom && r.width() > 260 && r.height() in 70..750) {
+                    if (items.none { kotlin.math.abs(it.first - r.top) < 60 }) {
+                        items.add(Pair(r.top, n))
+                    }
+                }
+            }
+            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
+        }
+        walk(root, 0)
+        items.sortBy { it.first }
+        return items.getOrNull(index - 1)?.second
     }
 
     private fun swipe(service: AccessibilityService, x1f: Float, y1f: Float, x2f: Float, y2f: Float) {
