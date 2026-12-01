@@ -1,9 +1,12 @@
 package com.wakin.myai
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.content.Context
 import android.content.Intent
+import android.graphics.Path
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.view.accessibility.AccessibilityNodeInfo
@@ -41,7 +44,7 @@ object SocialMsgHelper {
         }
 
         if (PinStore.hasApp(ctx)) PinTyper.armApp()
-        SocialMsgTask.arm(platformKey, chosenPkg, target.trim(), message.trim())
+        SocialMsgTask.arm(platformKey, chosenPkg, target.trim().removePrefix("@"), message.trim())
 
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         ctx.startActivity(launch)
@@ -57,6 +60,7 @@ object SocialMsgTask {
     @Volatile var step = "" // OPEN_DM -> OPEN_SEARCH -> TYPE_TARGET -> CLICK_TARGET -> TYPE_MSG -> CLICK_SEND
     @Volatile var until = 0L
     @Volatile var nextActionAt = 0L
+    private var retryScheduled = false
 
     fun arm(plat: String, pkg: String, target: String, msg: String) {
         platform = plat
@@ -65,8 +69,9 @@ object SocialMsgTask {
         messageText = msg
         step = if (plat == "instagram") "OPEN_DM" else "OPEN_SEARCH"
         val now = System.currentTimeMillis()
-        nextActionAt = now + 1500L
+        nextActionAt = now + 1200L
         until = now + 35_000L
+        retryScheduled = false
     }
 
     fun isActive() = step.isNotEmpty() && System.currentTimeMillis() < until
@@ -78,23 +83,47 @@ object SocialMsgTask {
         targetName = ""
         messageText = ""
         until = 0L
+        retryScheduled = false
+    }
+
+    private fun scheduleNextTick(service: AccessibilityService, handler: Handler, delayMs: Long) {
+        if (!isActive() || retryScheduled) return
+        retryScheduled = true
+        handler.postDelayed({
+            retryScheduled = false
+            if (!isActive()) return@postDelayed
+            val freshRoot = service.rootInActiveWindow
+            if (freshRoot != null) {
+                handle(service, freshRoot, handler)
+            } else {
+                scheduleNextTick(service, handler, 500L)
+            }
+        }, maxOf(250L, delayMs))
     }
 
     fun handle(service: AccessibilityService, root: AccessibilityNodeInfo, handler: Handler) {
         if (!isActive()) return
         val pkg = root.packageName?.toString() ?: ""
-        if (pkg != targetPkg) return
+        if (pkg != targetPkg) {
+            scheduleNextTick(service, handler, 600L)
+            return
+        }
         val now = System.currentTimeMillis()
-        if (now < nextActionAt) return
+        if (now < nextActionAt) {
+            scheduleNextTick(service, handler, (nextActionAt - now) + 120L)
+            return
+        }
 
-        val screenH = service.resources.displayMetrics.heightPixels
+        val dm = service.resources.displayMetrics
+        val screenH = dm.heightPixels
+        val screenW = dm.widthPixels
 
         when (step) {
             "OPEN_DM" -> {
-                // Instagram-e age DM/Messages screen-e jabe
                 if (findSearchBoxOrBtn(root, 0, screenH) != null && isInstagramDmScreen(root)) {
                     step = "OPEN_SEARCH"
-                    nextActionAt = now + 400L
+                    nextActionAt = now + 350L
+                    scheduleNextTick(service, handler, 450L)
                     return
                 }
                 val dmBtn = findNodeByHints(
@@ -104,9 +133,12 @@ object SocialMsgTask {
                     maxY = (screenH * 0.25f).toInt()
                 )
                 if (dmBtn != null) {
-                    dmBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    clickNodeOrTap(service, dmBtn)
                     step = "OPEN_SEARCH"
-                    nextActionAt = now + 1300L
+                    nextActionAt = now + 1100L
+                    scheduleNextTick(service, handler, 1200L)
+                } else {
+                    scheduleNextTick(service, handler, 600L)
                 }
             }
 
@@ -114,14 +146,18 @@ object SocialMsgTask {
                 val edit = findTopEditable(root, 0, screenH)
                 if (edit != null) {
                     step = "TYPE_TARGET"
-                    nextActionAt = now + 300L
+                    nextActionAt = now + 250L
+                    scheduleNextTick(service, handler, 350L)
                     return
                 }
                 val searchBtn = findSearchBoxOrBtn(root, 0, screenH)
                 if (searchBtn != null) {
-                    searchBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    clickNodeOrTap(service, searchBtn)
                     step = "TYPE_TARGET"
-                    nextActionAt = now + 900L
+                    nextActionAt = now + 800L
+                    scheduleNextTick(service, handler, 900L)
+                } else {
+                    scheduleNextTick(service, handler, 600L)
                 }
             }
 
@@ -130,20 +166,34 @@ object SocialMsgTask {
                 if (edit != null) {
                     if (setText(edit, targetName)) {
                         step = "CLICK_TARGET"
-                        nextActionAt = now + 1400L
+                        nextActionAt = now + 1200L
+                        scheduleNextTick(service, handler, 1300L)
+                    } else {
+                        scheduleNextTick(service, handler, 500L)
                     }
                 } else {
                     step = "OPEN_SEARCH"
-                    nextActionAt = now + 500L
+                    nextActionAt = now + 400L
+                    scheduleNextTick(service, handler, 500L)
                 }
             }
 
             "CLICK_TARGET" -> {
-                val row = findMatchingChatRow(root, targetName, 0, screenH)
+                val row = findMatchingChatRow(root, targetName, 0, screenH, screenW)
                 if (row != null) {
-                    row.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    val r = Rect()
+                    row.getBoundsInScreen(r)
+                    // প্রোফাইল ছবি (বাম পাশে) এড়িয়ে সরাসরি চ্যাটের নামের ওপর (৫৫% ডানে) ট্যাপ করবে
+                    if (Build.VERSION.SDK_INT >= 24 && r.height() > 15) {
+                        tap(service, screenW * 0.55f, r.centerY().toFloat())
+                    } else {
+                        row.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    }
                     step = "TYPE_MSG"
-                    nextActionAt = now + 1200L
+                    nextActionAt = now + 1100L
+                    scheduleNextTick(service, handler, 1200L)
+                } else {
+                    scheduleNextTick(service, handler, 600L)
                 }
             }
 
@@ -152,8 +202,13 @@ object SocialMsgTask {
                 if (msgBox != null) {
                     if (setText(msgBox, messageText)) {
                         step = "CLICK_SEND"
-                        nextActionAt = now + 600L
+                        nextActionAt = now + 500L
+                        scheduleNextTick(service, handler, 600L)
+                    } else {
+                        scheduleNextTick(service, handler, 500L)
                     }
+                } else {
+                    scheduleNextTick(service, handler, 600L)
                 }
             }
 
@@ -162,10 +217,30 @@ object SocialMsgTask {
                 if (sendBtn != null) {
                     clear()
                     handler.postDelayed({
-                        sendBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                        clickNodeOrTap(service, sendBtn)
                     }, 150)
+                } else {
+                    scheduleNextTick(service, handler, 500L)
                 }
             }
+        }
+    }
+
+    private fun tap(service: AccessibilityService, x: Float, y: Float) {
+        if (Build.VERSION.SDK_INT < 24) return
+        val path = Path().apply { moveTo(x, y) }
+        val g = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 70L))
+            .build()
+        service.dispatchGesture(g, null, null)
+    }
+
+    private fun clickNodeOrTap(service: AccessibilityService, node: AccessibilityNodeInfo) {
+        if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
+        val r = Rect()
+        node.getBoundsInScreen(r)
+        if (r.width() > 10 && r.height() > 10) {
+            tap(service, r.centerX().toFloat(), r.centerY().toFloat())
         }
     }
 
@@ -265,7 +340,8 @@ object SocialMsgTask {
         n: AccessibilityNodeInfo?,
         target: String,
         depth: Int,
-        screenH: Int
+        screenH: Int,
+        screenW: Int
     ): AccessibilityNodeInfo? {
         if (n == null || depth > 25 || target.isBlank()) return null
         val q = target.trim().lowercase(Locale.ROOT)
@@ -273,19 +349,20 @@ object SocialMsgTask {
         if (!n.isEditable && n.isVisibleToUser) {
             val r = Rect()
             n.getBoundsInScreen(r)
-            if (r.top > screenH * 0.16f && r.bottom < screenH * 0.85f) {
+            val id = (n.viewIdResourceName ?: "").lowercase(Locale.ROOT)
+            val isAvatar = id.contains("photo") || id.contains("avatar") || id.contains("picture") ||
+                id.contains("profile_image") || (r.right < screenW * 0.25f)
+
+            if (!isAvatar && r.top > screenH * 0.16f && r.bottom < screenH * 0.85f) {
                 val t = (n.text?.toString() ?: "").trim().lowercase(Locale.ROOT)
                 val d = (n.contentDescription?.toString() ?: "").trim().lowercase(Locale.ROOT)
                 val matched = t.contains(q) || d.contains(q) ||
                     (firstWord.length >= 3 && (t.contains(firstWord) || d.contains(firstWord)))
-                if (matched) {
-                    val c = clickable(n)
-                    if (c != null && !c.isEditable) return c
-                }
+                if (matched) return n
             }
         }
         for (i in 0 until n.childCount) {
-            val res = findMatchingChatRow(n.getChild(i), target, depth + 1, screenH)
+            val res = findMatchingChatRow(n.getChild(i), target, depth + 1, screenH, screenW)
             if (res != null) return res
         }
         return null
