@@ -109,13 +109,14 @@ class MainActivity : Activity() {
 
         return SYSTEM + langRule + memRule + recallRule + screenRule + projRule + knowledgeRule + styleRule + thinkRule +
             " Ekhon shomoy: $now (24-hour). " +
-            "CRITICAL: Whenever the user asks to play a song, open an app, search, call, send a message, or do any phone action, NEVER just reply with text — ALWAYS invoke the function call immediately on the very first message! " +
+            "CRITICAL: Whenever the user asks to play a song, open an app, search, call, send or schedule a message, or do any phone action, NEVER just reply with text — ALWAYS invoke the function call immediately on the very first message! " +
             "User alarm set korte, dekhte, bondho korte ba mushe dite chaile function call koro, " +
             "nijer theke bole dio na je kaj hoye geche. Shomoy shob shomoy 24-hour e dao " +
             "(jemon ratri 9 tay = 21, bikel 4 tay = 16, shokal 7 tay = 7). " +
             "Alarm ba WhatsApp-er kotha user nijer na tulle tumi nijer theke tulbe na, kono offer-o dibe na. " +
-            "Kauke WhatsApp-e shomoy moto message pathate bolle schedule_whatsapp, ar EKHONI (immediately) WhatsApp pathate bolle send_whatsapp_now, ar SMS pathate bolle send_sms_now call koro. " +
-            "IMPORTANT FOR SOCIAL MESSAGES: Instagram, Messenger, ba WhatsApp-e kono @username (jemon @mh_m061n), unsaved name, ba GROUP-e message pathate bolle OBOSHOI send_social_message call koro (platform: 'instagram' / 'messenger' / 'whatsapp', target: exact name or username without @, message: full message). " +
+            "Kauke WhatsApp, Instagram, ba Messenger-e nirdishto shomoye (future time / schedule) message pathate bolle schedule_whatsapp call koro (platform: 'whatsapp' / 'instagram' / 'messenger', works even for @username like @mh_m061n!). " +
+            "EKHONI (immediately) WhatsApp pathate bolle send_whatsapp_now, ar SMS pathate bolle send_sms_now call koro. " +
+            "IMPORTANT FOR IMMEDIATE SOCIAL MESSAGES: Instagram, Messenger, ba WhatsApp-e EKHONI kono @username (jemon @mh_m061n), unsaved name, ba GROUP-e message pathate bolle OBOSHOI send_social_message call koro (platform: 'instagram' / 'messenger' / 'whatsapp', target: exact name or username without @, message: full message). " +
             "User jodi camera diye nijek dekhte bole (jemon 'amake dekho', 'ei jama ta kamon lagche', 'look at me', 'camera diye dekho'), tahole look_with_camera call koro. " +
             "User jodi incoming call dhorbe ba katbe bole ('call kete dao', 'reject koro', 'call dhoro', 'answer call'), tahole control_call call koro. " +
             "User jodi screen-e ki ache jante chay ar screen context khali thake, tahole read_screen call koro. " +
@@ -2150,7 +2151,6 @@ class MainActivity : Activity() {
                         Pair("", "WhatsApp -> ${m.name}: $msg")
                     } else Pair("হোয়াটসঅ্যাপ খোলা যায়নি।", "")
                 } else {
-                    // ফোনবুকে না থাকলে সরাসরি WhatsApp অ্যাপে সার্চ করে মেসেজ পাঠাবে
                     if (!isAccessibilityOn()) {
                         runOnUiThread { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                         Pair("মেসেজ পাঠাতে আগে অ্যাক্সেসিবিলিটি চালু করো।", "Enable Accessibility")
@@ -2410,11 +2410,7 @@ class MainActivity : Activity() {
     private fun scheduleWish(a: JSONObject, reply: String): Pair<String, String> {
         val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
         if (wakeMode && km.isKeyguardLocked) {
-            return Pair("ফোন লক থাকলে হোয়াটসঅ্যাপ শিডিউল করা যাবে না। আগে অ্যাপ খোলো।", "")
-        }
-        if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
-            runOnUiThread { requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 2) }
-            return Pair("কন্টাক্টস পারমিশন দাও, তারপর আবার বলো।", "")
+            return Pair("ফোন লক থাকলে মেসেজ শিডিউল করা যাবে না। আগে অ্যাপ খোলো।", "")
         }
         var h = a.optInt("hour", -1)
         var m = a.optInt("minute", 0)
@@ -2427,19 +2423,26 @@ class MainActivity : Activity() {
         }
         val msg = a.optString("message", "").trim()
         val name = a.optString("name", "").trim().removePrefix("@")
+        val platform = a.optString("platform", "whatsapp").trim().lowercase(Locale.ROOT).ifBlank { "whatsapp" }
         if (h !in 0..23 || m !in 0..59 || msg.isEmpty() || name.isEmpty()) {
             return Pair("নাম, সময় বা মেসেজ বুঝতে পারিনি, আবার বলো।", "")
         }
-        val found = WaContacts.find(this, listOf(name, a.optString("name_alt", "").removePrefix("@")))
-        val match = found.match ?: return if (found.ambiguous.isNotEmpty()) {
-            Pair("একাধিক কন্টাক্ট মিলে গেছে: " + found.ambiguous.joinToString(", "), "")
-        } else {
-            Pair("কন্টাক্টে $name খুঁজে পাইনি।", "")
+
+        // ফোনবুকে থাকলে নাম্বার নেবে, না থাকলে (@username / Instagram / Messenger) সরাসরি অ্যাপে সার্চ করে পাঠাবে
+        var targetName = name
+        var targetNumber = ""
+        if (platform == "whatsapp" && checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
+            val found = WaContacts.find(this, listOf(name, a.optString("name_alt", "").removePrefix("@")))
+            if (found.match != null) {
+                targetName = found.match.name
+                targetNumber = found.match.number
+            }
         }
 
-        val t = Wishes.add(this, h, m, match.name, match.number, msg)
+        val t = Wishes.add(this, h, m, targetName, targetNumber, msg, platform)
         val notes = ArrayList<String>()
-        notes.add("WhatsApp: ${match.name} (+${match.number}), " + Alarms.format(t))
+        val numInfo = if (targetNumber.isNotEmpty()) " (+$targetNumber)" else " (app search)"
+        notes.add("Scheduled [$platform]: $targetName$numInfo, " + Alarms.format(t))
         notes.add("Message: $msg")
         if (!isAccessibilityOn()) {
             runOnUiThread { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
@@ -2461,9 +2464,10 @@ class MainActivity : Activity() {
         val hour = JSONObject().put("type", "INTEGER").put("description", "24-hour format hour 0-23")
         val minute = JSONObject().put("type", "INTEGER").put("description", "Minute 0-59")
         val minutes = JSONObject().put("type", "INTEGER").put("description", "Minutes from now")
-        val nameP = JSONObject().put("type", "STRING").put("description", "Contact name")
+        val nameP = JSONObject().put("type", "STRING").put("description", "Contact name or username")
         val nameAlt = JSONObject().put("type", "STRING").put("description", "Alternate script spelling")
         val msgP = JSONObject().put("type", "STRING").put("description", "Full message text")
+        val platP = JSONObject().put("type", "STRING").put("description", "whatsapp, instagram, or messenger")
         val appP = JSONObject().put("type", "STRING").put("description", "App name")
         val appAltP = JSONObject().put("type", "STRING").put("description", "English app name")
         val queryP = JSONObject().put("type", "STRING").put("description", "Search query")
@@ -2481,12 +2485,12 @@ class MainActivity : Activity() {
             .put(fn("list_alarms", "List alarms and tasks", JSONObject().put("reply", reply), listOf("reply")))
             .put(fn("stop_alarm", "Stop ringing or cancel next alarm", JSONObject().put("reply", reply), listOf("reply")))
             .put(fn("cancel_all_alarms", "Cancel all alarms", JSONObject().put("reply", reply), listOf("reply")))
-            .put(fn("schedule_whatsapp", "Schedule WhatsApp message", JSONObject().put("name", nameP).put("name_alt", nameAlt).put("hour", hour).put("minute", minute).put("in_minutes", minutes).put("message", msgP).put("reply", reply), listOf("name", "message", "reply")))
+            .put(fn("schedule_whatsapp", "Schedule a WhatsApp, Instagram, or Messenger message (works for saved contacts and @usernames)", JSONObject().put("name", nameP).put("name_alt", nameAlt).put("platform", platP).put("hour", hour).put("minute", minute).put("in_minutes", minutes).put("message", msgP).put("reply", reply), listOf("name", "message", "reply")))
             .put(fn("send_whatsapp_now", "Send WhatsApp message immediately", JSONObject().put("name", nameP).put("name_alt", nameAlt).put("message", msgP).put("reply", reply), listOf("name", "message", "reply")))
             .put(fn("send_sms_now", "Send SMS message immediately", JSONObject().put("name", nameP).put("name_alt", nameAlt).put("message", msgP).put("reply", reply), listOf("name", "message", "reply")))
-            .put(fn("send_social_message", "Send message to any person, @username, or group on Instagram, Messenger, or WhatsApp", JSONObject().put("platform", JSONObject().put("type", "STRING").put("description", "instagram, messenger, or whatsapp")).put("target", JSONObject().put("type", "STRING").put("description", "Person, username, or group name")).put("message", msgP).put("reply", reply), listOf("platform", "target", "message", "reply")))
-            .put(fn("list_wishes", "List scheduled WhatsApp messages", JSONObject().put("reply", reply), listOf("reply")))
-            .put(fn("cancel_wishes", "Cancel scheduled WhatsApp messages", JSONObject().put("reply", reply), listOf("reply")))
+            .put(fn("send_social_message", "Send message immediately to any person, @username, or group on Instagram, Messenger, or WhatsApp", JSONObject().put("platform", platP).put("target", JSONObject().put("type", "STRING").put("description", "Person, username, or group name")).put("message", msgP).put("reply", reply), listOf("platform", "target", "message", "reply")))
+            .put(fn("list_wishes", "List scheduled messages", JSONObject().put("reply", reply), listOf("reply")))
+            .put(fn("cancel_wishes", "Cancel scheduled messages", JSONObject().put("reply", reply), listOf("reply")))
             .put(fn("open_app", "Open any app", JSONObject().put("app_name", appP).put("app_name_alt", appAltP).put("reply", reply), listOf("app_name", "reply")))
             .put(fn("search_in_app", "Search in an app", JSONObject().put("app_name", appP).put("app_name_alt", appAltP).put("query", queryP).put("reply", reply), listOf("query", "reply")))
             .put(fn("play_song", "Play exact song in YouTube/Vanced/PLAYit", JSONObject().put("app_name", appP).put("app_name_alt", appAltP).put("song", songP).put("reply", reply), listOf("song", "reply")))
