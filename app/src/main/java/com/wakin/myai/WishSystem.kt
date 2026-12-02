@@ -375,6 +375,7 @@ object PinTyper {
     @Volatile var seen = ""
     @Volatile var lastUsePassClick = 0L
     @Volatile var waitBoxUntil = 0L
+    @Volatile var swipedUp = false
 
     fun armScreen() {
         mode = "screen"
@@ -383,6 +384,7 @@ object PinTyper {
         seen = ""
         lastUsePassClick = 0L
         waitBoxUntil = 0L
+        swipedUp = false
     }
 
     fun armApp() {
@@ -392,6 +394,7 @@ object PinTyper {
         seen = ""
         lastUsePassClick = 0L
         waitBoxUntil = 0L
+        swipedUp = false
     }
 
     fun isArmed() = System.currentTimeMillis() < armedUntil
@@ -706,7 +709,7 @@ class WishActivity : Activity() {
         })
 
         if (savedInstanceState == null) {
-            handler.postDelayed({ unlockThenSend(platform, name, number, message) }, 1200)
+            handler.postDelayed({ unlockThenSend(platform, name, number, message) }, 1000)
         }
     }
 
@@ -719,7 +722,10 @@ class WishActivity : Activity() {
             return
         }
         wasLocked = true
-        if (km.isKeyguardSecure && PinStore.hasScreen(this)) PinTyper.armScreen()
+        if (km.isKeyguardSecure && PinStore.hasScreen(this)) {
+            PinTyper.armScreen()
+            WaSendService.instance?.kickPinRetry()
+        }
         try {
             km.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
                 override fun onDismissSucceeded() {
@@ -755,10 +761,12 @@ class WishActivity : Activity() {
     }
 
     private fun launchTarget(platform: String, name: String, number: String, message: String) {
-        // ফোনবুকে সেভ করা নাম্বার থাকলে সরাসরি WhatsApp লিংক দিয়ে পাঠাবে
         if (platform == "whatsapp" && number.isNotBlank()) {
             WishState.arm(name, wasLocked)
-            if (PinStore.hasApp(this)) PinTyper.armApp()
+            if (PinStore.hasApp(this)) {
+                PinTyper.armApp()
+                WaSendService.instance?.kickPinRetry()
+            }
             val uri = Uri.parse("https://wa.me/$number?text=" + Uri.encode(message))
             var ok = false
             for (pkg in listOf("com.whatsapp", "com.whatsapp.w4b")) {
@@ -786,7 +794,6 @@ class WishActivity : Activity() {
             return
         }
 
-        // ফোনবুকে না থাকলে (@username) অথবা Instagram / Messenger হলে সরাসরি অ্যাপে সার্চ করে পাঠাবে
         val started = SocialMsgHelper.start(this, platform, name, message)
         if (started.isEmpty()) {
             Wishes.setLog(this, "${Wishes.now()} $name ($platform): App khola jayni")
@@ -805,11 +812,42 @@ class WishActivity : Activity() {
 
 class WaSendService : AccessibilityService() {
 
+    companion object {
+        @Volatile var instance: WaSendService? = null
+    }
+
     private val handler = Handler(Looper.getMainLooper())
     private var lastBlockToast = 0L
     private var playRetryScheduled = false
+    private var pinRetryScheduled = false
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        instance = this
+    }
+
+    override fun onDestroy() {
+        instance = null
+        handler.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
 
     override fun onInterrupt() {}
+
+    fun kickPinRetry() {
+        schedulePinRetry(500L)
+    }
+
+    private fun schedulePinRetry(delayMs: Long) {
+        if (pinRetryScheduled || !PinTyper.isArmed()) return
+        pinRetryScheduled = true
+        handler.postDelayed({
+            pinRetryScheduled = false
+            if (PinTyper.isArmed() && !PinTyper.typing) {
+                tryTypePin()
+            }
+        }, delayMs)
+    }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val rootNow = rootInActiveWindow
@@ -1174,7 +1212,8 @@ class WaSendService : AccessibilityService() {
     private fun hasPinKeypad(n: AccessibilityNodeInfo?, depth: Int): Boolean {
         if (n == null || depth > 25) return false
         val label = (n.text?.toString() ?: n.contentDescription?.toString() ?: "").trim()
-        if (label == "1" || label == "2" || label == "5" || label == "9") {
+        val first = label.split(" ", "\n").firstOrNull() ?: ""
+        if (first == "1" || first == "2" || first == "5" || first == "9") {
             if (clickable(n) != null) return true
         }
         for (i in 0 until n.childCount) {
@@ -1183,11 +1222,12 @@ class WaSendService : AccessibilityService() {
         return false
     }
 
+    // ৩ কলামের স্ট্যান্ডার্ড Android PIN কীপ্যাড
     private fun keypadPoint(d: Char, w: Int, h: Int): Pair<Float, Float>? {
-        val topPad = (h * 0.56f)
-        val areaH = (h * 0.37f)
+        val topPad = (h * 0.54f)
+        val areaH = (h * 0.36f)
         val rowH = areaH / 4f
-        val colW = w / 4f
+        val colW = w / 3f
         return when (d) {
             '1' -> Pair(colW * 0.5f, topPad + rowH * 0.5f)
             '2' -> Pair(colW * 1.5f, topPad + rowH * 0.5f)
@@ -1206,17 +1246,40 @@ class WaSendService : AccessibilityService() {
     private fun tapPoint(x: Float, y: Float) {
         if (Build.VERSION.SDK_INT < 24) return
         val p = Path().apply { moveTo(x, y) }
-        val stroke = GestureDescription.StrokeDescription(p, 0L, 60L)
+        val stroke = GestureDescription.StrokeDescription(p, 0L, 70L)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         dispatchGesture(gesture, null, null)
+    }
+
+    private fun swipeUpToUnlock() {
+        if (Build.VERSION.SDK_INT < 24) return
+        val dm = resources.displayMetrics
+        val p = Path().apply {
+            moveTo(dm.widthPixels * 0.50f, dm.heightPixels * 0.80f)
+            lineTo(dm.widthPixels * 0.50f, dm.heightPixels * 0.25f)
+        }
+        val g = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(p, 0L, 280L))
+            .build()
+        dispatchGesture(g, null, null)
     }
 
     private fun tryTypePin() {
         val pin = if (PinTyper.mode == "app") PinStore.getApp(this) else PinStore.getScreen(this)
         if (pin.isNullOrEmpty()) return
-        val root = rootInActiveWindow ?: return
+        val root = rootInActiveWindow
+        if (root == null) {
+            schedulePinRetry(600L)
+            return
+        }
         val pkg = root.packageName?.toString() ?: ""
-        if (pkg.startsWith("com.whatsapp") || pkg == packageName) return
+        if (pkg.startsWith("com.whatsapp")) return
+
+        if (pkg == packageName) {
+            // WishActivity ওপরে থাকলে পিন স্ক্রিন আসা পর্যন্ত অপেক্ষা করবে
+            schedulePinRetry(500L)
+            return
+        }
 
         if (!isActualLockScreen(root)) {
             PinTyper.disarm()
@@ -1224,14 +1287,18 @@ class WaSendService : AccessibilityService() {
         }
 
         val now = System.currentTimeMillis()
-        if (now < PinTyper.waitBoxUntil) return
+        if (now < PinTyper.waitBoxUntil) {
+            schedulePinRetry((PinTyper.waitBoxUntil - now) + 120L)
+            return
+        }
 
         if (now - PinTyper.lastUsePassClick > 2000L) {
             val usePass = findUsePasswordButton(root, 0)
             if (usePass != null) {
                 PinTyper.lastUsePassClick = now
-                PinTyper.waitBoxUntil = now + 1300L
+                PinTyper.waitBoxUntil = now + 1200L
                 usePass.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                schedulePinRetry(1300L)
                 return
             }
         }
@@ -1253,8 +1320,18 @@ class WaSendService : AccessibilityService() {
         val dm = resources.displayMetrics
         val canGesture = Build.VERSION.SDK_INT >= 24 && pin.all { keypadPoint(it, dm.widthPixels, dm.heightPixels) != null }
 
+        // পিন কীপ্যাড এখনো না এলে একবার উপরে সোয়াইপ করবে
+        if (!allKeysPresent && !PinTyper.swipedUp) {
+            PinTyper.swipedUp = true
+            PinTyper.waitBoxUntil = now + 1000L
+            swipeUpToUnlock()
+            schedulePinRetry(1100L)
+            return
+        }
+
         if (!allKeysPresent && !canGesture) {
             PinTyper.seen = describe(root)
+            schedulePinRetry(700L)
             return
         }
 
@@ -1269,21 +1346,21 @@ class WaSendService : AccessibilityService() {
                     val pt = keypadPoint(d, dm.widthPixels, dm.heightPixels)
                     if (pt != null) tapPoint(pt.first, pt.second)
                 }
-            }, 500L * (i + 1))
+            }, 450L * (i + 1))
         }
         handler.postDelayed({
             val r = rootInActiveWindow
             val ok = if (r != null) findEnter(r, 0) else null
             ok?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             handler.postDelayed({ PinTyper.disarm() }, 2500)
-        }, 500L * (pin.length + 1) + 300)
+        }, 450L * (pin.length + 1) + 300)
     }
 
     private fun findKey(n: AccessibilityNodeInfo?, d: Char, depth: Int): AccessibilityNodeInfo? {
         if (n == null || depth > 25) return null
         val label = (n.text?.toString() ?: n.contentDescription?.toString() ?: "").trim()
-        if (label.isNotEmpty() && label.length <= 6) {
-            val first = label.split(" ", "\n").firstOrNull() ?: ""
+        if (label.isNotEmpty() && label.length <= 10) {
+            val first = label.split(" ", "\n", ",").firstOrNull()?.trim() ?: ""
             if (first == d.toString()) {
                 val c = clickable(n)
                 if (c != null) return c
