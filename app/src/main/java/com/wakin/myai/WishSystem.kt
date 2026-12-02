@@ -376,6 +376,7 @@ object PinTyper {
     @Volatile var lastUsePassClick = 0L
     @Volatile var waitBoxUntil = 0L
     @Volatile var swipedUp = false
+    @Volatile var attempts = 0
 
     fun armScreen() {
         mode = "screen"
@@ -385,6 +386,7 @@ object PinTyper {
         lastUsePassClick = 0L
         waitBoxUntil = 0L
         swipedUp = false
+        attempts = 0
     }
 
     fun armApp() {
@@ -395,6 +397,7 @@ object PinTyper {
         lastUsePassClick = 0L
         waitBoxUntil = 0L
         swipedUp = false
+        attempts = 0
     }
 
     fun isArmed() = System.currentTimeMillis() < armedUntil
@@ -1206,7 +1209,8 @@ class WaSendService : AccessibilityService() {
         if (hasPinKeypad(root, 0)) return true
         val txt = collectText(root, 0).lowercase(Locale.ROOT)
         return txt.contains("enter custom pin") || txt.contains("enter privacy password") ||
-            txt.contains("app lock") || txt.contains("verify face") || txt.contains("unlock with")
+            txt.contains("app lock") || txt.contains("verify face") || txt.contains("unlock with") ||
+            txt.contains("enter pin")
     }
 
     private fun hasPinKeypad(n: AccessibilityNodeInfo?, depth: Int): Boolean {
@@ -1222,23 +1226,26 @@ class WaSendService : AccessibilityService() {
         return false
     }
 
-    // ৩ কলামের স্ট্যান্ডার্ড Android PIN কীপ্যাড
+    // তোমার ফোনের লক স্ক্রিনের একদম সঠিক মাপ (1-3: 65%, 4-6: 74.5%, 7-9: 84%, 0: 93%)
     private fun keypadPoint(d: Char, w: Int, h: Int): Pair<Float, Float>? {
-        val topPad = (h * 0.54f)
-        val areaH = (h * 0.36f)
-        val rowH = areaH / 4f
-        val colW = w / 3f
+        val c1 = w * 0.20f
+        val c2 = w * 0.50f
+        val c3 = w * 0.80f
+        val r1 = h * 0.65f
+        val r2 = h * 0.745f
+        val r3 = h * 0.84f
+        val r4 = h * 0.93f
         return when (d) {
-            '1' -> Pair(colW * 0.5f, topPad + rowH * 0.5f)
-            '2' -> Pair(colW * 1.5f, topPad + rowH * 0.5f)
-            '3' -> Pair(colW * 2.5f, topPad + rowH * 0.5f)
-            '4' -> Pair(colW * 0.5f, topPad + rowH * 1.5f)
-            '5' -> Pair(colW * 1.5f, topPad + rowH * 1.5f)
-            '6' -> Pair(colW * 2.5f, topPad + rowH * 1.5f)
-            '7' -> Pair(colW * 0.5f, topPad + rowH * 2.5f)
-            '8' -> Pair(colW * 1.5f, topPad + rowH * 2.5f)
-            '9' -> Pair(colW * 2.5f, topPad + rowH * 2.5f)
-            '0' -> Pair(colW * 1.5f, topPad + rowH * 3.5f)
+            '1' -> Pair(c1, r1)
+            '2' -> Pair(c2, r1)
+            '3' -> Pair(c3, r1)
+            '4' -> Pair(c1, r2)
+            '5' -> Pair(c2, r2)
+            '6' -> Pair(c3, r2)
+            '7' -> Pair(c1, r3)
+            '8' -> Pair(c2, r3)
+            '9' -> Pair(c3, r3)
+            '0' -> Pair(c2, r4)
             else -> null
         }
     }
@@ -1246,7 +1253,7 @@ class WaSendService : AccessibilityService() {
     private fun tapPoint(x: Float, y: Float) {
         if (Build.VERSION.SDK_INT < 24) return
         val p = Path().apply { moveTo(x, y) }
-        val stroke = GestureDescription.StrokeDescription(p, 0L, 70L)
+        val stroke = GestureDescription.StrokeDescription(p, 0L, 80L)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         dispatchGesture(gesture, null, null)
     }
@@ -1267,21 +1274,22 @@ class WaSendService : AccessibilityService() {
     private fun tryTypePin() {
         val pin = if (PinTyper.mode == "app") PinStore.getApp(this) else PinStore.getScreen(this)
         if (pin.isNullOrEmpty()) return
+        if (PinTyper.attempts >= 2) return
+
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
         val root = rootInActiveWindow
-        if (root == null) {
-            schedulePinRetry(600L)
+        val pkg = root?.packageName?.toString() ?: ""
+
+        if (PinTyper.mode == "screen" && !km.isKeyguardLocked) {
+            PinTyper.disarm()
             return
         }
-        val pkg = root.packageName?.toString() ?: ""
         if (pkg.startsWith("com.whatsapp")) return
-
         if (pkg == packageName) {
-            // WishActivity ওপরে থাকলে পিন স্ক্রিন আসা পর্যন্ত অপেক্ষা করবে
             schedulePinRetry(500L)
             return
         }
-
-        if (!isActualLockScreen(root)) {
+        if (root != null && PinTyper.mode == "app" && !isActualLockScreen(root)) {
             PinTyper.disarm()
             return
         }
@@ -1292,7 +1300,7 @@ class WaSendService : AccessibilityService() {
             return
         }
 
-        if (now - PinTyper.lastUsePassClick > 2000L) {
+        if (root != null && now - PinTyper.lastUsePassClick > 2000L) {
             val usePass = findUsePasswordButton(root, 0)
             if (usePass != null) {
                 PinTyper.lastUsePassClick = now
@@ -1303,22 +1311,25 @@ class WaSendService : AccessibilityService() {
             }
         }
 
-        val editBox = findEditable(root, 0)
+        val editBox = if (root != null) findEditable(root, 0) else null
         if (editBox != null) {
             PinTyper.typing = true
+            PinTyper.attempts++
             setNodeText(editBox, pin)
             handler.postDelayed({
                 val r = rootInActiveWindow
                 val ok = if (r != null) findEnter(r, 0) else null
                 ok?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                handler.postDelayed({ PinTyper.disarm() }, 2500)
+                handler.postDelayed({
+                    PinTyper.typing = false
+                    if (PinTyper.mode == "screen" && !km.isKeyguardLocked) PinTyper.disarm()
+                }, 2000)
             }, 600)
             return
         }
 
-        val allKeysPresent = pin.toSet().all { d -> findKey(root, d, 0) != null }
+        val allKeysPresent = root != null && pin.toSet().all { d -> findKey(root, d, 0) != null }
         val dm = resources.displayMetrics
-        val canGesture = Build.VERSION.SDK_INT >= 24 && pin.all { keypadPoint(it, dm.widthPixels, dm.heightPixels) != null }
 
         // পিন কীপ্যাড এখনো না এলে একবার উপরে সোয়াইপ করবে
         if (!allKeysPresent && !PinTyper.swipedUp) {
@@ -1329,31 +1340,39 @@ class WaSendService : AccessibilityService() {
             return
         }
 
-        if (!allKeysPresent && !canGesture) {
-            PinTyper.seen = describe(root)
-            schedulePinRetry(700L)
-            return
-        }
-
         PinTyper.typing = true
+        PinTyper.attempts++
         for ((i, d) in pin.withIndex()) {
             handler.postDelayed({
                 val r = rootInActiveWindow
                 val k = if (r != null) findKey(r, d, 0) else null
                 if (k != null) {
-                    k.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    val rect = Rect()
+                    k.getBoundsInScreen(rect)
+                    if (Build.VERSION.SDK_INT >= 24 && rect.width() > 10 && rect.height() > 10) {
+                        tapPoint(rect.centerX().toFloat(), rect.centerY().toFloat())
+                    } else {
+                        k.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    }
                 } else {
                     val pt = keypadPoint(d, dm.widthPixels, dm.heightPixels)
                     if (pt != null) tapPoint(pt.first, pt.second)
                 }
-            }, 450L * (i + 1))
+            }, 420L * (i + 1))
         }
         handler.postDelayed({
             val r = rootInActiveWindow
             val ok = if (r != null) findEnter(r, 0) else null
             ok?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            handler.postDelayed({ PinTyper.disarm() }, 2500)
-        }, 450L * (pin.length + 1) + 300)
+            handler.postDelayed({
+                PinTyper.typing = false
+                if (PinTyper.mode == "screen" && !km.isKeyguardLocked) {
+                    PinTyper.disarm()
+                } else if (PinTyper.attempts < 2 && PinTyper.isArmed()) {
+                    schedulePinRetry(1200L)
+                }
+            }, 1800)
+        }, 420L * (pin.length + 1) + 300)
     }
 
     private fun findKey(n: AccessibilityNodeInfo?, d: Char, depth: Int): AccessibilityNodeInfo? {
