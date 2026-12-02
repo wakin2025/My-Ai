@@ -6,7 +6,6 @@ import android.app.Activity
 import android.app.AlarmManager
 import android.app.KeyguardManager
 import android.app.PendingIntent
-import android.app.SearchManager
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -441,7 +440,15 @@ object Wishes {
         am.setAlarmClock(AlarmManager.AlarmClockInfo(time, show), pending(ctx, id))
     }
 
-    fun add(ctx: Context, hour: Int, minute: Int, name: String, number: String, message: String): Long {
+    fun add(
+        ctx: Context,
+        hour: Int,
+        minute: Int,
+        name: String,
+        number: String,
+        message: String,
+        platform: String = "whatsapp"
+    ): Long {
         val cal = Calendar.getInstance()
         cal.set(Calendar.HOUR_OF_DAY, hour)
         cal.set(Calendar.MINUTE, minute)
@@ -454,8 +461,13 @@ object Wishes {
         val id = (System.currentTimeMillis() % 1_000_000_000L).toInt()
         val arr = load(ctx)
         arr.put(
-            JSONObject().put("id", id).put("time", time).put("name", name)
-                .put("number", number).put("message", message)
+            JSONObject()
+                .put("id", id)
+                .put("time", time)
+                .put("name", name)
+                .put("number", number)
+                .put("message", message)
+                .put("platform", platform)
         )
         save(ctx, arr)
         schedule(ctx, id, time)
@@ -507,8 +519,9 @@ object Wishes {
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
                 if (i > 0) sb.append("\n")
+                val plat = o.optString("platform", "whatsapp")
                 sb.append(
-                    "${i + 1}) ${Alarms.format(o.getLong("time"))} - " +
+                    "${i + 1}) ${Alarms.format(o.getLong("time"))} [$plat] - " +
                         "${o.optString("name")}: ${o.optString("message").take(40)}"
                 )
             }
@@ -654,6 +667,7 @@ class WishReceiver : BroadcastReceiver() {
         i.putExtra("name", w.optString("name"))
         i.putExtra("number", w.optString("number"))
         i.putExtra("message", w.optString("message"))
+        i.putExtra("platform", w.optString("platform", "whatsapp"))
         context.startActivity(i)
     }
 }
@@ -683,24 +697,25 @@ class WishActivity : Activity() {
         val name = intent.getStringExtra("name") ?: ""
         val number = intent.getStringExtra("number") ?: ""
         val message = intent.getStringExtra("message") ?: ""
+        val platform = intent.getStringExtra("platform")?.ifBlank { "whatsapp" } ?: "whatsapp"
 
         setContentView(TextView(this).apply {
-            text = "WhatsApp-e wish pathachhi: $name"
+            text = "$platform-e message pathachhi: $name"
             textSize = 20f
             gravity = Gravity.CENTER
         })
 
         if (savedInstanceState == null) {
-            handler.postDelayed({ unlockThenSend(name, number, message) }, 1200)
+            handler.postDelayed({ unlockThenSend(platform, name, number, message) }, 1200)
         }
     }
 
-    private fun unlockThenSend(name: String, number: String, message: String) {
+    private fun unlockThenSend(platform: String, name: String, number: String, message: String) {
         val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
         if (!km.isKeyguardLocked) {
             wasLocked = false
             unlocked = true
-            launchWhatsApp(name, number, message)
+            launchTarget(platform, name, number, message)
             return
         }
         wasLocked = true
@@ -710,7 +725,7 @@ class WishActivity : Activity() {
                 override fun onDismissSucceeded() {
                     unlocked = true
                     PinTyper.disarm()
-                    handler.postDelayed({ launchWhatsApp(name, number, message) }, 800)
+                    handler.postDelayed({ launchTarget(platform, name, number, message) }, 800)
                 }
 
                 override fun onDismissError() {
@@ -739,33 +754,47 @@ class WishActivity : Activity() {
         finish()
     }
 
-    private fun launchWhatsApp(name: String, number: String, message: String) {
-        WishState.arm(name, wasLocked)
-        if (PinStore.hasApp(this)) PinTyper.armApp()
-        val uri = Uri.parse("https://wa.me/$number?text=" + Uri.encode(message))
-        var ok = false
-        for (pkg in listOf("com.whatsapp", "com.whatsapp.w4b")) {
-            try {
-                val i = Intent(Intent.ACTION_VIEW, uri)
-                i.setPackage(pkg)
-                startActivity(i)
-                ok = true
-                break
-            } catch (e: Exception) {
+    private fun launchTarget(platform: String, name: String, number: String, message: String) {
+        // ফোনবুকে সেভ করা নাম্বার থাকলে সরাসরি WhatsApp লিংক দিয়ে পাঠাবে
+        if (platform == "whatsapp" && number.isNotBlank()) {
+            WishState.arm(name, wasLocked)
+            if (PinStore.hasApp(this)) PinTyper.armApp()
+            val uri = Uri.parse("https://wa.me/$number?text=" + Uri.encode(message))
+            var ok = false
+            for (pkg in listOf("com.whatsapp", "com.whatsapp.w4b")) {
+                try {
+                    val i = Intent(Intent.ACTION_VIEW, uri)
+                    i.setPackage(pkg)
+                    startActivity(i)
+                    ok = true
+                    break
+                } catch (e: Exception) {
+                }
             }
+            if (!ok) {
+                Wishes.setLog(this, "${Wishes.now()} $name: WhatsApp khola jayni")
+                finish()
+                return
+            }
+            handler.postDelayed({
+                if (!WishState.sent) {
+                    Wishes.setLog(this, "${Wishes.now()} $name: Send button pai ni, pathano hoyni")
+                    WishState.clear()
+                }
+                finish()
+            }, 70_000)
+            return
         }
-        if (!ok) {
-            Wishes.setLog(this, "${Wishes.now()} $name: WhatsApp khola jayni")
+
+        // ফোনবুকে না থাকলে (@username) অথবা Instagram / Messenger হলে সরাসরি অ্যাপে সার্চ করে পাঠাবে
+        val started = SocialMsgHelper.start(this, platform, name, message)
+        if (started.isEmpty()) {
+            Wishes.setLog(this, "${Wishes.now()} $name ($platform): App khola jayni")
             finish()
             return
         }
-        handler.postDelayed({
-            if (!WishState.sent) {
-                Wishes.setLog(this, "${Wishes.now()} $name: Send button pai ni, pathano hoyni")
-                WishState.clear()
-            }
-            finish()
-        }, 70_000)
+        Wishes.setLog(this, "${Wishes.now()} $name ($platform): Auto message shuru")
+        handler.postDelayed({ finish() }, 4000L)
     }
 
     override fun onDestroy() {
@@ -785,16 +814,12 @@ class WaSendService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val rootNow = rootInActiveWindow
 
-        // যেকোনো অ্যাপে থাকা অবস্থায় স্ক্রিনের লেখা ব্যাকগ্রাউন্ডে মনে রাখবে
         ScreenReaderHelper.capture(rootNow, packageName)
 
-        // ইনকামিং কল রিসিভ বা রিজেক্ট কন্ট্রোল
         if (CallControlHelper.tryHandle(this, rootNow)) return
 
-        // স্ক্রল, নেক্সট রিল, লাইক ও কমেন্ট কন্ট্রোল
         if (ScreenActionHelper.tryHandle(this, rootNow, handler)) return
 
-        // যেকোনো অ্যাপে অ্যাড এলে সাথে সাথে ক্যানসেল করবে
         val activeTarget = if (AutoTask.isActive()) AutoTask.targetPkg else ""
         if (VancedHelper.tryDismissAd(this, rootNow, activeTarget)) {
             if (AutoTask.isActive()) schedulePlayRetry(700L)
