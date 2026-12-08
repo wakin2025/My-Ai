@@ -109,7 +109,8 @@ class MainActivity : Activity() {
 
         return SYSTEM + langRule + memRule + recallRule + screenRule + projRule + knowledgeRule + styleRule + thinkRule +
             " Ekhon shomoy: $now (24-hour). " +
-            "CRITICAL: Whenever the user asks to play a song, open an app, search, call, send or schedule a message, or do any phone action, NEVER just reply with text — ALWAYS invoke the function call immediately on the very first message! " +
+            "CRITICAL: Whenever the user asks to play a song, open an app, search, call, type text, open a chat, send or schedule a message, or do any phone action, NEVER just reply with text — ALWAYS invoke the function call immediately on the very first message! " +
+            "SCRIPT CONVERSION RULE FOR TYPING/SEARCHING: If the user specifies a language to write or search in (e.g. 'hindi te lekho cholo' -> 'चलो', 'bangla te lekho ami khaisi' -> 'আমি খাইছি', 'english e lekho ...', 'youtube e search koro hindi te aarizu' -> 'आरज़ू'), ALWAYS convert/transliterate the text/query parameter into that exact requested script before calling type_text, search_in_app, or screen_action! " +
             "User alarm set korte, dekhte, bondho korte ba mushe dite chaile function call koro, " +
             "nijer theke bole dio na je kaj hoye geche. Shomoy shob shomoy 24-hour e dao " +
             "(jemon ratri 9 tay = 21, bikel 4 tay = 16, shokal 7 tay = 7). " +
@@ -120,7 +121,13 @@ class MainActivity : Activity() {
             "User jodi camera diye nijek dekhte bole (jemon 'amake dekho', 'ei jama ta kamon lagche', 'look at me', 'camera diye dekho'), tahole look_with_camera call koro. " +
             "User jodi incoming call dhorbe ba katbe bole ('call kete dao', 'reject koro', 'call dhoro', 'answer call'), tahole control_call call koro. " +
             "User jodi screen-e ki ache jante chay ar screen context khali thake, tahole read_screen call koro. " +
-            "User jodi screen scroll korte, porer reel/video te jete, like dite, comment korte, 2nd/3rd video ba message click korte, search open/submit korte, copy/paste korte ba screen-e call button click korte bole, tahole screen_action call koro (action: scroll_down / scroll_up / next_reel / prev_reel / open_reels / like / comment / click_nth / open_search / submit_search / copy_screen / paste_text / click_call / back / home, text: comment text, index: 1-10 for click_nth). " +
+            "User jodi current screen-e kono kaj korte bole, tahole screen_action call koro: " +
+            "- Any Nth video/message click (e.g. 2nd, 5th, 100th video/message): action='click_nth', index=N (supports 1 to 500 with auto-scroll!). " +
+            "- Open search bar OR submit search if already typed: action='smart_search'. " +
+            "- Open a person's chat inside currently open WhatsApp/Instagram/Messenger (e.g. 'liman er chat khulo'): action='open_chat', text='liman'. " +
+            "- Open chat AND type message without sending (e.g. 'liman er chat e lekho ami khaisi'): action='chat_and_type', text='liman', extra='আমি খাইছি'. " +
+            "- Click Send button in current chat ('send koro'): action='click_send'. " +
+            "- Scroll/Reels/Like/Comment/Copy/Paste/Call/Back/Home: action='scroll_down'/'scroll_up'/'next_reel'/'prev_reel'/'open_reels'/'like'/'comment'/'copy_screen'/'paste_text'/'click_call'/'back'/'home'. " +
             "Contact-er naam Bangla-e bolle name_alt-e English banan, English-e bolle Bangla banan dao. " +
             "User 'X minute por' ba 'ekhon theke' bolle schedule_whatsapp-e shudhu in_minutes dao. " +
             "User kono app khulte bolle open_app, kono app-e kichu search korte bolle search_in_app, " +
@@ -2091,11 +2098,12 @@ class MainActivity : Activity() {
                 val act = a.optString("action", "scroll_down")
                 val txt = a.optString("text", "")
                 val idx = a.optInt("index", 1)
+                val extra = a.optString("extra", "")
                 if (!isAccessibilityOn()) {
                     runOnUiThread { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                     Pair("এই কাজটা করতে আগে অ্যাক্সেসিবিলিটি চালু করো।", "Enable Accessibility")
                 } else {
-                    ScreenActionHelper.arm(act, txt, idx)
+                    ScreenActionHelper.arm(act, txt, idx, extra)
                     wakeMode = false; continuousMode = false
                     runOnUiThread { handler.postDelayed({ moveTaskToBack(true) }, 300) }
                     Pair("", "Screen Action: $act")
@@ -2241,9 +2249,9 @@ class MainActivity : Activity() {
                         runOnUiThread { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                         Pair("লেখাটা কপি করেছি, তবে অটো লিখতে অ্যাক্সেসিবিলিটি চালু করো।", "Copied: $txt")
                     } else {
-                        AutoTask.armType(txt)
+                        ScreenActionHelper.arm("type_text", txt)
                         wakeMode = false; continuousMode = false
-                        runOnUiThread { handler.postDelayed({ moveTaskToBack(true) }, 400) }
+                        runOnUiThread { handler.postDelayed({ moveTaskToBack(true) }, 350) }
                         Pair("", "Typing: $txt")
                     }
                 }
@@ -2428,7 +2436,6 @@ class MainActivity : Activity() {
             return Pair("নাম, সময় বা মেসেজ বুঝতে পারিনি, আবার বলো।", "")
         }
 
-        // ফোনবুকে থাকলে নাম্বার নেবে, না থাকলে (@username / Instagram / Messenger) সরাসরি অ্যাপে সার্চ করে পাঠাবে
         var targetName = name
         var targetNumber = ""
         if (platform == "whatsapp" && checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
@@ -2470,15 +2477,15 @@ class MainActivity : Activity() {
         val platP = JSONObject().put("type", "STRING").put("description", "whatsapp, instagram, or messenger")
         val appP = JSONObject().put("type", "STRING").put("description", "App name")
         val appAltP = JSONObject().put("type", "STRING").put("description", "English app name")
-        val queryP = JSONObject().put("type", "STRING").put("description", "Search query")
+        val queryP = JSONObject().put("type", "STRING").put("description", "Search query (converted to requested script if user asked for Hindi/Bangla/English)")
         val songP = JSONObject().put("type", "STRING").put("description", "Exact song name requested by user")
-        val textP = JSONObject().put("type", "STRING").put("description", "Text to type")
+        val textP = JSONObject().put("type", "STRING").put("description", "Text to type (converted to requested script if user asked for Hindi/Bangla/English)")
 
         val decls = JSONArray()
             .put(fn("read_screen", "Read what is currently on the user's phone screen", JSONObject().put("reply", reply), listOf("reply")))
             .put(fn("look_with_camera", "Open camera so Nabo can see the user or object and give feedback", JSONObject().put("question", JSONObject().put("type", "STRING").put("description", "What the user wants Nabo to look at")).put("reply", reply), listOf("question", "reply")))
             .put(fn("control_call", "Answer or reject an incoming phone call", JSONObject().put("action", JSONObject().put("type", "STRING").put("description", "answer or reject")).put("reply", reply), listOf("action", "reply")))
-            .put(fn("screen_action", "Control current screen: scroll, reels, like, comment, click Nth video/message, open/submit search, copy/paste, or click call", JSONObject().put("action", JSONObject().put("type", "STRING").put("description", "scroll_down, scroll_up, next_reel, prev_reel, open_reels, like, comment, click_nth, open_search, submit_search, copy_screen, paste_text, click_call, back, or home")).put("text", JSONObject().put("type", "STRING").put("description", "Comment text when action is comment")).put("index", JSONObject().put("type", "INTEGER").put("description", "1-based index for click_nth")).put("reply", reply), listOf("action", "reply")))
+            .put(fn("screen_action", "Control current screen: click Nth video/message (1..500), smart search, open chat by name, type in chat, click send, scroll, reels, like, comment, copy/paste, or call", JSONObject().put("action", JSONObject().put("type", "STRING").put("description", "click_nth, smart_search, open_search, submit_search, open_chat, chat_and_type, click_send, type_text, scroll_down, scroll_up, next_reel, prev_reel, open_reels, like, comment, copy_screen, paste_text, click_call, back, or home")).put("text", JSONObject().put("type", "STRING").put("description", "Person name for open_chat/chat_and_type, or text for comment/type_text")).put("extra", JSONObject().put("type", "STRING").put("description", "Message text when action is chat_and_type")).put("index", JSONObject().put("type", "INTEGER").put("description", "1-based index (1..500) for click_nth")).put("reply", reply), listOf("action", "reply")))
             .put(fn("set_alarm", "Set alarm at specific time", JSONObject().put("hour", hour).put("minute", minute).put("label", label).put("reply", reply), listOf("hour", "minute", "reply")))
             .put(fn("set_alarm_in", "Set alarm/timer in X minutes", JSONObject().put("minutes", minutes).put("label", label).put("reply", reply), listOf("minutes", "reply")))
             .put(fn("schedule_task", "Schedule task reminder", JSONObject().put("task", JSONObject().put("type", "STRING")).put("hour", hour).put("minute", minute).put("in_minutes", minutes).put("reply", reply), listOf("task", "reply")))
