@@ -375,7 +375,6 @@ object PinTyper {
     @Volatile var seen = ""
     @Volatile var lastUsePassClick = 0L
     @Volatile var waitBoxUntil = 0L
-    @Volatile var swipedUp = false
     @Volatile var attempts = 0
 
     fun armScreen() {
@@ -384,8 +383,7 @@ object PinTyper {
         typing = false
         seen = ""
         lastUsePassClick = 0L
-        waitBoxUntil = 0L
-        swipedUp = false
+        waitBoxUntil = System.currentTimeMillis() + 1200L
         attempts = 0
     }
 
@@ -396,7 +394,6 @@ object PinTyper {
         seen = ""
         lastUsePassClick = 0L
         waitBoxUntil = 0L
-        swipedUp = false
         attempts = 0
     }
 
@@ -712,7 +709,7 @@ class WishActivity : Activity() {
         })
 
         if (savedInstanceState == null) {
-            handler.postDelayed({ unlockThenSend(platform, name, number, message) }, 1000)
+            handler.postDelayed({ unlockThenSend(platform, name, number, message) }, 900)
         }
     }
 
@@ -838,7 +835,7 @@ class WaSendService : AccessibilityService() {
     override fun onInterrupt() {}
 
     fun kickPinRetry() {
-        schedulePinRetry(500L)
+        schedulePinRetry(1300L)
     }
 
     private fun schedulePinRetry(delayMs: Long) {
@@ -1253,22 +1250,9 @@ class WaSendService : AccessibilityService() {
     private fun tapPoint(x: Float, y: Float) {
         if (Build.VERSION.SDK_INT < 24) return
         val p = Path().apply { moveTo(x, y) }
-        val stroke = GestureDescription.StrokeDescription(p, 0L, 80L)
+        val stroke = GestureDescription.StrokeDescription(p, 0L, 90L)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         dispatchGesture(gesture, null, null)
-    }
-
-    private fun swipeUpToUnlock() {
-        if (Build.VERSION.SDK_INT < 24) return
-        val dm = resources.displayMetrics
-        val p = Path().apply {
-            moveTo(dm.widthPixels * 0.50f, dm.heightPixels * 0.80f)
-            lineTo(dm.widthPixels * 0.50f, dm.heightPixels * 0.25f)
-        }
-        val g = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(p, 0L, 280L))
-            .build()
-        dispatchGesture(g, null, null)
     }
 
     private fun tryTypePin() {
@@ -1285,10 +1269,6 @@ class WaSendService : AccessibilityService() {
             return
         }
         if (pkg.startsWith("com.whatsapp")) return
-        if (pkg == packageName) {
-            schedulePinRetry(500L)
-            return
-        }
         if (root != null && PinTyper.mode == "app" && !isActualLockScreen(root)) {
             PinTyper.disarm()
             return
@@ -1328,24 +1308,16 @@ class WaSendService : AccessibilityService() {
             return
         }
 
-        val allKeysPresent = root != null && pin.toSet().all { d -> findKey(root, d, 0) != null }
         val dm = resources.displayMetrics
-
-        // পিন কীপ্যাড এখনো না এলে একবার উপরে সোয়াইপ করবে
-        if (!allKeysPresent && !PinTyper.swipedUp) {
-            PinTyper.swipedUp = true
-            PinTyper.waitBoxUntil = now + 1000L
-            swipeUpToUnlock()
-            schedulePinRetry(1100L)
-            return
-        }
+        val minKeyY = (dm.heightPixels * 0.55f).toInt()
 
         PinTyper.typing = true
         PinTyper.attempts++
+        PinTyper.seen = "Trying PIN (${pin.length} digits) on $pkg"
         for ((i, d) in pin.withIndex()) {
             handler.postDelayed({
                 val r = rootInActiveWindow
-                val k = if (r != null) findKey(r, d, 0) else null
+                val k = if (r != null) findKey(r, d, 0, minKeyY) else null
                 if (k != null) {
                     val rect = Rect()
                     k.getBoundsInScreen(rect)
@@ -1358,7 +1330,7 @@ class WaSendService : AccessibilityService() {
                     val pt = keypadPoint(d, dm.widthPixels, dm.heightPixels)
                     if (pt != null) tapPoint(pt.first, pt.second)
                 }
-            }, 420L * (i + 1))
+            }, 450L * (i + 1))
         }
         handler.postDelayed({
             val r = rootInActiveWindow
@@ -1372,21 +1344,25 @@ class WaSendService : AccessibilityService() {
                     schedulePinRetry(1200L)
                 }
             }, 1800)
-        }, 420L * (pin.length + 1) + 300)
+        }, 450L * (pin.length + 1) + 300)
     }
 
-    private fun findKey(n: AccessibilityNodeInfo?, d: Char, depth: Int): AccessibilityNodeInfo? {
+    private fun findKey(n: AccessibilityNodeInfo?, d: Char, depth: Int, minY: Int): AccessibilityNodeInfo? {
         if (n == null || depth > 25) return null
-        val label = (n.text?.toString() ?: n.contentDescription?.toString() ?: "").trim()
-        if (label.isNotEmpty() && label.length <= 10) {
-            val first = label.split(" ", "\n", ",").firstOrNull()?.trim() ?: ""
-            if (first == d.toString()) {
-                val c = clickable(n)
-                if (c != null) return c
+        val rect = Rect()
+        n.getBoundsInScreen(rect)
+        if (rect.top >= minY) {
+            val label = (n.text?.toString() ?: n.contentDescription?.toString() ?: "").trim()
+            if (label.isNotEmpty() && label.length <= 10) {
+                val first = label.split(" ", "\n", ",").firstOrNull()?.trim() ?: ""
+                if (first == d.toString()) {
+                    val c = clickable(n)
+                    if (c != null) return c
+                }
             }
         }
         for (i in 0 until n.childCount) {
-            val r = findKey(n.getChild(i), d, depth + 1)
+            val r = findKey(n.getChild(i), d, depth + 1, minY)
             if (r != null) return r
         }
         return null
