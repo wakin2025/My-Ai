@@ -39,6 +39,7 @@ import org.vosk.android.SpeechService
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.util.Locale
 import java.util.zip.ZipInputStream
 import kotlin.concurrent.thread
@@ -640,14 +641,102 @@ class WakeService : Service() {
         r.startListening(intent)
     }
 
-    private fun extractOrdinal(low: String): Int {
+    // যেকোনো সংখ্যা (১, ৫, ১০, ১০০...) বের করবে বাংলা ও ইংরেজি উভয় থেকেই
+    private fun extractNumber(rawLow: String): Int {
+        val normalized = rawLow
+            .replace('০', '0').replace('১', '1').replace('২', '2')
+            .replace('৩', '3').replace('৪', '4').replace('৫', '5')
+            .replace('৬', '6').replace('৭', '7').replace('৮', '8')
+            .replace('৯', '9')
+        val m = Regex("(\\d+)").find(normalized)
+        if (m != null) {
+            return m.groupValues[1].toIntOrNull() ?: 0
+        }
         return when {
-            low.contains("1st") || low.contains("first") || low.contains("প্রথম") || low.contains("১ম") || low.contains("১ নাম্বার") -> 1
-            low.contains("2nd") || low.contains("second") || low.contains("দ্বিতীয়") || low.contains("দ্বিতীয়") || low.contains("২য়") || low.contains("২ নাম্বার") -> 2
-            low.contains("3rd") || low.contains("third") || low.contains("তৃতীয়") || low.contains("তৃতীয়") || low.contains("৩য়") || low.contains("৩ নাম্বার") -> 3
-            low.contains("4th") || low.contains("fourth") || low.contains("চতুর্থ") || low.contains("৪র্থ") || low.contains("৪ নাম্বার") -> 4
-            low.contains("5th") || low.contains("fifth") || low.contains("পঞ্চম") || low.contains("৫ম") || low.contains("৫ নাম্বার") -> 5
+            normalized.contains("first") || normalized.contains("প্রথম") -> 1
+            normalized.contains("second") || normalized.contains("দ্বিতীয়") || normalized.contains("দ্বিতীয়") -> 2
+            normalized.contains("third") || normalized.contains("তৃতীয়") || normalized.contains("তৃতীয়") -> 3
+            normalized.contains("fourth") || normalized.contains("চতুর্থ") -> 4
+            normalized.contains("fifth") || normalized.contains("পঞ্চম") -> 5
+            normalized.contains("sixth") || normalized.contains("ষষ্ঠ") -> 6
+            normalized.contains("seventh") || normalized.contains("সপ্তম") -> 7
+            normalized.contains("eighth") || normalized.contains("অষ্টম") -> 8
+            normalized.contains("ninth") || normalized.contains("নবম") -> 9
+            normalized.contains("tenth") || normalized.contains("দশম") -> 10
             else -> 0
+        }
+    }
+
+    private fun detectRequestedLang(low: String): String? {
+        return when {
+            low.contains("হিন্দি") || low.contains("hindi") -> "hi"
+            low.contains("ইংলিশ") || low.contains("ইংরেজি") || low.contains("english") -> "en"
+            low.contains("বাংলা") || low.contains("bangla") -> "bn"
+            else -> null
+        }
+    }
+
+    private fun convertTextToLang(text: String, targetLang: String?, onDone: (String) -> Unit) {
+        val clean = text.trim()
+        if (clean.isEmpty() || targetLang == null) {
+            onDone(clean)
+            return
+        }
+        val key = getSharedPreferences("myai", Context.MODE_PRIVATE).getString("key", "")?.trim() ?: ""
+        val langName = when (targetLang) {
+            "hi" -> "Hindi (Devanagari script)"
+            "en" -> "English"
+            else -> "Bangla (Bengali script)"
+        }
+        thread {
+            var converted = ""
+            if (key.isNotEmpty()) {
+                try {
+                    val url = URL("https", "generativelanguage.googleapis.com", "/v1beta/models/gemini-3.5-flash-lite:generateContent")
+                    val conn = url.openConnection() as HttpURLConnection
+                    conn.requestMethod = "POST"
+                    conn.setRequestProperty("Content-Type", "application/json")
+                    conn.setRequestProperty("x-goog-api-key", key)
+                    conn.connectTimeout = 8000
+                    conn.readTimeout = 12000
+                    conn.doOutput = true
+                    val prompt = "Convert or transliterate the following text into natural $langName. Return ONLY the converted text with no quotes or explanation: $clean"
+                    val body = JSONObject().put(
+                        "contents",
+                        JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt))))
+                    )
+                    conn.outputStream.use { it.write(body.toString().toByteArray()) }
+                    if (conn.responseCode in 200..299) {
+                        val resp = conn.inputStream.bufferedReader().use { it.readText() }
+                        converted = JSONObject(resp)
+                            .optJSONArray("candidates")?.optJSONObject(0)
+                            ?.optJSONObject("content")
+                            ?.optJSONArray("parts")?.optJSONObject(0)
+                            ?.optString("text", "")?.trim() ?: ""
+                    }
+                } catch (_: Exception) {}
+            }
+            if (converted.isEmpty()) {
+                try {
+                    val q = URLEncoder.encode(clean, "UTF-8")
+                    val url = URL("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=$targetLang&dt=t&q=$q")
+                    val conn = url.openConnection() as HttpURLConnection
+                    conn.setRequestProperty("User-Agent", "Mozilla/5.0")
+                    conn.connectTimeout = 6000
+                    conn.readTimeout = 8000
+                    if (conn.responseCode in 200..299) {
+                        val resp = conn.inputStream.bufferedReader().use { it.readText() }
+                        val outer = JSONArray(resp).getJSONArray(0)
+                        val sb = StringBuilder()
+                        for (i in 0 until outer.length()) {
+                            sb.append(outer.getJSONArray(i).getString(0))
+                        }
+                        converted = sb.toString().trim()
+                    }
+                } catch (_: Exception) {}
+            }
+            val finalTxt = converted.ifEmpty { clean }
+            handler.post { onDone(finalTxt) }
         }
     }
 
@@ -661,7 +750,6 @@ class WakeService : Service() {
             s = s.replace(Regex("(?i)$w"), " ")
         }
         s = s.replace(Regex("\\s+"), " ").trim()
-        // কমন ভয়েস-টু-টেক্সট কারেকশন
         val low = s.lowercase(Locale.ROOT)
         return when {
             low == "চলো" || low == "cholo" -> "Choo Lo"
@@ -683,9 +771,10 @@ class WakeService : Service() {
             return false
         }
 
-        // ২) ডিরেক্ট গান বা ভিডিও প্লে (আগে ইউটিউব শুধু ওপেন হয়ে আটকে যেত—এখন সরাসরি প্লে হবে!)
+        // ২) ডিরেক্ট গান প্লে (অ্যাড অটো কাটবে)
         val wantsPlay = low.contains("প্লে") || low.contains("play") || low.contains("চালাও")
-        if (wantsPlay && (low.contains("গান") || low.contains("song") || low.contains("ইউটিউব") || low.contains("youtube") || low.contains("ভ্যান্সড") || low.contains("vanced") || low.contains("playit"))) {
+        val num = extractNumber(low)
+        if (wantsPlay && num == 0 && (low.contains("গান") || low.contains("song") || low.contains("ইউটিউব") || low.contains("youtube") || low.contains("ভ্যান্সড") || low.contains("vanced") || low.contains("playit"))) {
             val song = extractSongName(raw)
             if (song.isNotEmpty()) {
                 val appList = when {
@@ -699,35 +788,89 @@ class WakeService : Service() {
             }
         }
 
-        // ৩) N-তম ভিডিও / মেসেজ / আইটেম ক্লিক (যেমন: "২য় ভিডিওটা প্লে করো", "২য় মেসেজটা খোলো")
-        val ord = extractOrdinal(low)
-        if (ord > 0 && (low.contains("ভিডিও") || low.contains("video") || low.contains("মেসেজ") || low.contains("message") || low.contains("টা") || low.contains("খোলো") || low.contains("প্লে") || low.contains("play"))) {
-            ScreenActionHelper.arm("click_nth", "", ord)
-            logToChat("note", "Clicked item #$ord")
-            return low.contains("ভিডিও") || low.contains("video") || low.contains("প্লে") || low.contains("play")
-        }
-
-        // ৪) ধাপে ধাপে সার্চ: "সার্চ-এ লেখো ..." / "সার্চ-এ যাও" / "সার্চ করো"
-        if (low.contains("সার্চ-এ লেখো") || low.contains("সার্চে লেখো") || low.contains("search e lekho") || low.contains("লেখো")) {
-            val toType = raw.replace(Regex("(?i)(সার্চ-এ লেখো|সার্চে লেখো|search e lekho|লেখো|lekho)"), "").trim()
-            if (toType.isNotEmpty()) {
-                ScreenActionHelper.arm("type_text", toType)
-                logToChat("note", "Typed: $toType")
+        // ৩) ইউটিউবে নির্দিষ্ট ভাষায় সার্চ (যেমন: "ইউটিউবে সার্চ করো হিন্দিতে আরিজু")
+        if ((low.contains("ইউটিউব") || low.contains("youtube")) && (low.contains("সার্চ") || low.contains("search"))) {
+            val reqLang = detectRequestedLang(low)
+            val qRaw = raw.replace(
+                Regex("(?i)(ইউটিউবে|ইউটিউব|youtube e|youtube|সার্চ করো|সার্চ কর|সার্চ|search koro|search|হিন্দিতে|হিন্দি তে|hindi te|বাংলায়|বাংলাতে|বাংলা তে|bangla te|ইংলিশে|ইংরেজিতে|english e)"),
+                " "
+            ).replace(Regex("\\s+"), " ").trim()
+            if (qRaw.isNotEmpty()) {
+                convertTextToLang(qRaw, reqLang) { converted ->
+                    val note = AppHelper.searchInApp(this, listOf("youtube"), converted)
+                    logToChat("note", note.ifEmpty { "YouTube search: $converted" })
+                }
                 return false
             }
         }
-        if (low.contains("সার্চ-এ যাও") || low.contains("সার্চে যাও") || low.contains("search e jaw") || low.contains("search e jao")) {
-            ScreenActionHelper.arm("open_search")
-            logToChat("note", "Opened Search")
-            return false
+
+        // ৪) যেকোনো নাম্বারের (১ থেকে ১০০+) ভিডিও / মেসেজ ক্লিক
+        if (num > 0 && (low.contains("ভিডিও") || low.contains("video") || low.contains("মেসেজ") || low.contains("message") ||
+                low.contains("নাম্বার") || low.contains("নং") || low.contains("no") || low.contains("টা") ||
+                low.contains("খোলো") || low.contains("প্লে") || low.contains("play"))
+        ) {
+            ScreenActionHelper.arm("click_nth", "", num)
+            logToChat("note", "Opening item #$num")
+            return low.contains("ভিডিও") || low.contains("video") || low.contains("প্লে") || low.contains("play")
         }
-        if (low == "সার্চ করো" || low == "সার্চ কর" || low == "search koro" || low == "search") {
-            ScreenActionHelper.arm("submit_search")
-            logToChat("note", "Submitted Search")
+
+        // ৫) সেন্ড করো
+        if (low == "সেন্ড করো" || low == "সেন্ড কর" || low == "সেন্ড" || low == "পাঠাও" || low == "send koro" || low == "send") {
+            ScreenActionHelper.arm("click_send")
+            logToChat("note", "Clicked Send")
             return false
         }
 
-        // ৫) কপি / পেস্ট
+        // ৬) চ্যাটে লেখা (যেমন: "লিমান এর চ্যাটে লেখো আমি খাইছি")
+        val chatTypeMatch = Regex("(?i)(.+?)\\s*(?:এর\\s*চ্যাটে|র\\s*চ্যাটে|er\\s*chat\\s*e)\\s*(?:বাংলায়|বাংলাতে|হিন্দিতে|ইংলিশে|ইংরেজিতে|bangla te|hindi te|english e)?\\s*(?:লেখো|লিখো|lekho|likho)\\s+(.+)").find(raw)
+        if (chatTypeMatch != null) {
+            val person = chatTypeMatch.groupValues[1].trim()
+            val msgRaw = chatTypeMatch.groupValues[2].trim()
+            val reqLang = detectRequestedLang(low)
+            convertTextToLang(msgRaw, reqLang) { converted ->
+                ScreenActionHelper.arm("chat_and_type", person, 1, converted)
+                logToChat("note", "Chat ($person) type: $converted")
+            }
+            return false
+        }
+
+        // ৭) যেকোনো নামের চ্যাট খোলা (যেমন: "লিমান এর চ্যাট খোলো")
+        val chatOpenMatch = Regex("(?i)(.+?)\\s*(?:এর\\s*চ্যাট|র\\s*চ্যাট|er\\s*chat)\\s*(?:খোলো|খুলো|খোল|khulo|kholo|open)").find(raw)
+        if (chatOpenMatch != null) {
+            val person = chatOpenMatch.groupValues[1].trim()
+            if (person.isNotEmpty()) {
+                ScreenActionHelper.arm("open_chat", person)
+                logToChat("note", "Opening chat: $person")
+                return false
+            }
+        }
+
+        // ৮) যেকোনো জায়গায় বাংলা / হিন্দি / ইংলিশে লেখা
+        if (low.contains("লেখো") || low.contains("লিখো") || low.contains("lekho") || low.contains("likho")) {
+            val reqLang = detectRequestedLang(low)
+            val toType = raw.replace(
+                Regex("(?i)(সার্চ-এ|সার্চে|search e|সার্চ বারে|হিন্দিতে|হিন্দি তে|hindi te|বাংলায়|বাংলাতে|বাংলা তে|bangla te|banglai|ইংলিশে|ইংরেজিতে|english e|লেখো|লিখো|lekho|likho)"),
+                " "
+            ).replace(Regex("\\s+"), " ").trim()
+            if (toType.isNotEmpty()) {
+                convertTextToLang(toType, reqLang) { converted ->
+                    ScreenActionHelper.arm("type_text", converted)
+                    logToChat("note", "Typed: $converted")
+                }
+                return false
+            }
+        }
+
+        // ৯) স্মার্ট সার্চ: সার্চ বার বন্ধ থাকলে খুলবে, আর লেখা থাকলে সার্চ সাবমিট করবে
+        if (low.contains("সার্চ-এ যাও") || low.contains("সার্চে যাও") || low.contains("search e jaw") || low.contains("search e jao") ||
+            low == "সার্চ করো" || low == "সার্চ কর" || low == "search koro" || low == "search"
+        ) {
+            ScreenActionHelper.arm("smart_search")
+            logToChat("note", "Smart Search triggered")
+            return false
+        }
+
+        // ১০) কপি / পেস্ট
         if (low.contains("কপি") || low.contains("copy")) {
             ScreenActionHelper.arm("copy_screen")
             logToChat("note", "Screen text copied")
@@ -739,7 +882,7 @@ class WakeService : Service() {
             return false
         }
 
-        // ৬) অ্যাপ খোলা
+        // ১১) অ্যাপ খোলা
         if (low.contains("ফেসবুক") || low.contains("facebook")) {
             AppHelper.openApp(this, listOf("facebook"))
             logToChat("note", "Opened Facebook")
@@ -774,7 +917,7 @@ class WakeService : Service() {
             return false
         }
 
-        // ৭) রিল, স্ক্রল, লাইক, কমেন্ট, ব্যাক, হোম
+        // ১২) রিল, স্ক্রল, লাইক, কমেন্ট, ব্যাক, হোম
         if (low.contains("পরের রিল") || low.contains("নেক্সট রিল") || low.contains("porer reel") || low.contains("next reel") ||
             low.contains("নিচে স্ক্রল") || low.contains("niche scroll") || low.contains("scroll down")
         ) {
@@ -812,7 +955,7 @@ class WakeService : Service() {
             return false
         }
 
-        // ৮) কল কন্ট্রোল (চ্যাটের ভেতর থেকে কল করা বা ইনকামিং কল ধরা/কাটা)
+        // ১৩) কল কন্ট্রোল
         if (low.contains("কল কাট") || low.contains("কল কেটে") || low.contains("রিজেক্ট") || low.contains("reject")) {
             CallControlHelper.arm("reject")
             logToChat("note", "Call Rejected")
@@ -829,7 +972,7 @@ class WakeService : Service() {
             return true
         }
 
-        // ৯) স্ক্রিনে কী লেখা আছে পড়া
+        // ১৪) স্ক্রিনে কী লেখা আছে পড়া
         if (low.contains("স্ক্রিন") || low.contains("সামনে কি") || low.contains("সামনে কী") || low.contains("screen")) {
             val s = ScreenReaderHelper.getScreenSummary()
             val reply = if (s.isNotEmpty()) s.take(220) else "স্ক্রিনে কোনো লেখা পাইনি।"
