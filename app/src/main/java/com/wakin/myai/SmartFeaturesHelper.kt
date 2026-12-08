@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.view.accessibility.AccessibilityNodeInfo
 import java.util.Locale
+import kotlin.math.abs
 
 object ScreenReaderHelper {
 
@@ -70,19 +71,30 @@ object ScreenActionHelper {
 
     @Volatile var pendingAction = ""
     @Volatile var commentText = ""
+    @Volatile var extraText = ""
     @Volatile var targetIndex = 1
     @Volatile var pendingUntil = 0L
     @Volatile var readyAt = 0L
     @Volatile var stage = 0
 
-    fun arm(action: String, text: String = "", index: Int = 1) {
+    private val seenItems = LinkedHashSet<String>()
+    @Volatile private var scrollCount = 0
+    @Volatile private var noNewScrolls = 0
+    @Volatile private var tickScheduled = false
+
+    fun arm(action: String, text: String = "", index: Int = 1, extra: String = "") {
         pendingAction = action.trim().lowercase(Locale.ROOT)
         commentText = text.trim()
+        extraText = extra.trim()
         targetIndex = maxOf(1, index)
         val now = System.currentTimeMillis()
         readyAt = now + 450L
-        pendingUntil = now + 15_000L
+        pendingUntil = now + 22_000L
         stage = 0
+        seenItems.clear()
+        scrollCount = 0
+        noNewScrolls = 0
+        tickScheduled = false
     }
 
     fun isPending(): Boolean = pendingAction.isNotEmpty() && System.currentTimeMillis() < pendingUntil
@@ -90,23 +102,48 @@ object ScreenActionHelper {
     fun clear() {
         pendingAction = ""
         commentText = ""
+        extraText = ""
         targetIndex = 1
         pendingUntil = 0L
         stage = 0
+        seenItems.clear()
+        scrollCount = 0
+        noNewScrolls = 0
+        tickScheduled = false
+    }
+
+    private fun scheduleTick(service: AccessibilityService, handler: Handler, delayMs: Long) {
+        if (!isPending() || tickScheduled) return
+        tickScheduled = true
+        handler.postDelayed({
+            tickScheduled = false
+            if (!isPending()) return@postDelayed
+            val fresh = service.rootInActiveWindow
+            if (fresh != null) {
+                tryHandle(service, fresh, handler)
+            } else {
+                scheduleTick(service, handler, 500L)
+            }
+        }, maxOf(250L, delayMs))
     }
 
     fun tryHandle(service: AccessibilityService, root: AccessibilityNodeInfo?, handler: Handler): Boolean {
         if (!isPending() || root == null) return false
         val pkg = root.packageName?.toString() ?: return false
-        if (pkg == service.packageName || pkg.contains("systemui")) return false
+        if (pkg == service.packageName || pkg.contains("systemui")) {
+            scheduleTick(service, handler, 500L)
+            return false
+        }
 
         val now = System.currentTimeMillis()
         if (now < readyAt) {
-            handler.postDelayed({
-                if (isPending()) tryHandle(service, service.rootInActiveWindow, handler)
-            }, (readyAt - now) + 100L)
+            scheduleTick(service, handler, (readyAt - now) + 100L)
             return true
         }
+
+        val dm = service.resources.displayMetrics
+        val screenH = dm.heightPixels
+        val screenW = dm.widthPixels
 
         when (pendingAction) {
             "open_reels" -> {
@@ -121,56 +158,207 @@ object ScreenActionHelper {
                     clickNode(service, btn)
                     return true
                 }
+                scheduleTick(service, handler, 600L)
                 return false
             }
+
             "open_search" -> {
-                val btn = findButton(root, listOf("search", "খুঁজুন", "সার্চ"), listOf("voice", "clear"), 0)
+                val edit = findTopEditable(root, 0, screenH)
+                if (edit != null) {
+                    clear()
+                    edit.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                    edit.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    return true
+                }
+                val btn = findSearchTrigger(root, 0, screenH)
                 if (btn != null) {
                     clear()
                     clickNode(service, btn)
                     return true
                 }
+                scheduleTick(service, handler, 600L)
                 return false
             }
+
+            // সার্চ বার বন্ধ থাকলে খুলবে, আর লেখা থাকলে সাবমিট করবে
+            "smart_search" -> {
+                val edit = findTopEditable(root, 0, screenH)
+                if (edit != null) {
+                    val cur = (edit.text?.toString() ?: "").trim()
+                    val curLow = cur.lowercase(Locale.ROOT)
+                    val isPlaceholder = cur.isEmpty() || curLow == "search" ||
+                        curLow.startsWith("search ") || curLow.contains("ask meta ai") || curLow == "খুঁজুন"
+                    if (!isPlaceholder) {
+                        clear()
+                        submitActiveSearch(service, root, edit)
+                        return true
+                    }
+                    clear()
+                    edit.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                    edit.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    return true
+                }
+                val btn = findSearchTrigger(root, 0, screenH)
+                if (btn != null) {
+                    clear()
+                    clickNode(service, btn)
+                    return true
+                }
+                scheduleTick(service, handler, 600L)
+                return false
+            }
+
             "type_text" -> {
-                val edit = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
-                    ?: findEditable(root, 0) ?: return false
-                edit.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                edit.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                val args = Bundle().apply {
-                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, commentText)
+                val edit = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable && it.isVisibleToUser }
+                    ?: findTopEditable(root, 0, screenH)
+                    ?: findBottomEditable(root, 0, screenH)
+                    ?: findEditable(root, 0)
+                if (edit != null) {
+                    if (setEditText(edit, commentText)) {
+                        clear()
+                        return true
+                    }
                 }
-                if (edit.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
-                    clear()
-                    return true
-                }
+                scheduleTick(service, handler, 500L)
                 return false
             }
+
             "submit_search" -> {
-                val sugg = findNthItem(root, 1, 180, 750)
-                if (sugg != null) {
-                    clear()
-                    clickNode(service, sugg)
-                    return true
-                }
-                val btn = findButton(root, listOf("search", "go", "done", "খুঁজুন"), listOf("voice", "clear"), 0)
-                if (btn != null) {
-                    clear()
-                    clickNode(service, btn)
-                    return true
-                }
+                val edit = findTopEditable(root, 0, screenH)
                 clear()
+                submitActiveSearch(service, root, edit)
                 return true
             }
+
+            // ১ থেকে যেকোনো নাম্বার (৫, ১০, ১০০...) পর্যন্ত স্ক্রল করে ক্লিক করবে
             "click_nth" -> {
-                val item = findNthItem(root, targetIndex, 240, 1850)
-                if (item != null) {
+                val visible = collectVisibleListItems(root, (screenH * 0.14f).toInt(), (screenH * 0.90f).toInt())
+                var addedNew = 0
+                for ((sig, node) in visible) {
+                    if (seenItems.add(sig)) {
+                        addedNew++
+                        if (seenItems.size == targetIndex) {
+                            clear()
+                            clickNode(service, node)
+                            return true
+                        }
+                    }
+                }
+
+                // এখনো টার্গেট নাম্বারে পৌঁছায়নি -> নিচে স্ক্রল করে পরের আইটেম খুঁজবে
+                if (addedNew == 0) noNewScrolls++ else noNewScrolls = 0
+                if (noNewScrolls >= 5 || scrollCount >= targetIndex + 18) {
                     clear()
-                    clickNode(service, item)
+                    return false
+                }
+                scrollCount++
+                pendingUntil = System.currentTimeMillis() + 20_000L
+                readyAt = System.currentTimeMillis() + 900L
+                swipe(service, 0.50f, 0.78f, 0.50f, 0.24f)
+                scheduleTick(service, handler, 950L)
+                return true
+            }
+
+            // WhatsApp / Instagram / Messenger-এ যেকোনো নামের চ্যাট খোলা (এবং চাইলে মেসেজ লেখা)
+            "open_chat", "chat_and_type" -> {
+                val wantType = (pendingAction == "chat_and_type")
+                when (stage) {
+                    0 -> {
+                        val row = findMatchingChatRow(root, commentText, 0, screenH, screenW)
+                        if (row != null) {
+                            tapChatRow(service, row, screenW)
+                            if (wantType) {
+                                stage = 3
+                                readyAt = System.currentTimeMillis() + 1100L
+                                scheduleTick(service, handler, 1200L)
+                            } else {
+                                clear()
+                            }
+                            return true
+                        }
+                        // Instagram home-এ থাকলে আগে DM আইকনে ক্লিক করবে
+                        if (pkg.contains("instagram")) {
+                            val dmBtn = findButton(
+                                root,
+                                listOf("message", "messages", "messenger", "direct", "chat", "মেসেজ"),
+                                listOf("like", "comment", "share"),
+                                0
+                            )
+                            if (dmBtn != null && findSearchTrigger(root, 0, screenH) == null) {
+                                clickNode(service, dmBtn)
+                                readyAt = System.currentTimeMillis() + 1100L
+                                scheduleTick(service, handler, 1200L)
+                                return true
+                            }
+                        }
+                        val edit = findTopEditable(root, 0, screenH)
+                        if (edit != null) {
+                            stage = 1
+                            readyAt = System.currentTimeMillis() + 250L
+                            scheduleTick(service, handler, 350L)
+                            return true
+                        }
+                        val searchBtn = findSearchTrigger(root, 0, screenH)
+                        if (searchBtn != null) {
+                            clickNode(service, searchBtn)
+                            stage = 1
+                            readyAt = System.currentTimeMillis() + 850L
+                            scheduleTick(service, handler, 950L)
+                            return true
+                        }
+                        scheduleTick(service, handler, 600L)
+                        return false
+                    }
+                    1 -> {
+                        val edit = findTopEditable(root, 0, screenH)
+                        if (edit != null && setEditText(edit, commentText)) {
+                            stage = 2
+                            readyAt = System.currentTimeMillis() + 1200L
+                            scheduleTick(service, handler, 1300L)
+                            return true
+                        }
+                        scheduleTick(service, handler, 500L)
+                        return false
+                    }
+                    2 -> {
+                        val row = findMatchingChatRow(root, commentText, 0, screenH, screenW)
+                        if (row != null) {
+                            tapChatRow(service, row, screenW)
+                            if (wantType) {
+                                stage = 3
+                                readyAt = System.currentTimeMillis() + 1100L
+                                scheduleTick(service, handler, 1200L)
+                            } else {
+                                clear()
+                            }
+                            return true
+                        }
+                        scheduleTick(service, handler, 600L)
+                        return false
+                    }
+                    3 -> {
+                        val msgBox = findBottomEditable(root, 0, screenH) ?: findEditable(root, 0)
+                        if (msgBox != null && setEditText(msgBox, extraText)) {
+                            clear()
+                            return true
+                        }
+                        scheduleTick(service, handler, 600L)
+                        return false
+                    }
+                }
+            }
+
+            "click_send" -> {
+                val sendBtn = findSendButton(root, 0, screenH)
+                if (sendBtn != null) {
+                    clear()
+                    clickNode(service, sendBtn)
                     return true
                 }
+                scheduleTick(service, handler, 500L)
                 return false
             }
+
             "click_call" -> {
                 val btn = findButton(
                     root,
@@ -185,6 +373,7 @@ object ScreenActionHelper {
                 }
                 return false
             }
+
             "copy_screen" -> {
                 val txt = ScreenReaderHelper.lastText
                 if (txt.isNotBlank()) {
@@ -196,6 +385,7 @@ object ScreenActionHelper {
                 clear()
                 return true
             }
+
             "paste_text" -> {
                 val edit = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
                     ?: findEditable(root, 0) ?: return false
@@ -204,35 +394,36 @@ object ScreenActionHelper {
                     cm.primaryClip?.getItemAt(0)?.coerceToText(service)?.toString() ?: ""
                 } catch (_: Exception) { "" }
                 if (clip.isNotEmpty()) {
-                    edit.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                    val args = Bundle().apply {
-                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, clip)
-                    }
-                    edit.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                    setEditText(edit, clip)
                 }
                 clear()
                 return true
             }
+
             "scroll_down", "next_reel" -> {
                 clear()
                 swipe(service, 0.50f, 0.78f, 0.50f, 0.22f)
                 return true
             }
+
             "scroll_up", "prev_reel" -> {
                 clear()
                 swipe(service, 0.50f, 0.25f, 0.50f, 0.78f)
                 return true
             }
+
             "back" -> {
                 clear()
                 service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
                 return true
             }
+
             "home" -> {
                 clear()
                 service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
                 return true
             }
+
             "like" -> {
                 val btn = findButton(root, listOf("like", "লাইক"), listOf("unlike", "liked", "dislike", "comment", "share"), 0)
                 if (btn != null) {
@@ -244,6 +435,7 @@ object ScreenActionHelper {
                 doubleTapCenter(service)
                 return true
             }
+
             "comment" -> {
                 if (stage == 0) {
                     val cBtn = findButton(root, listOf("comment", "comments", "কমেন্ট", "মন্তব্য"), listOf("like", "share"), 0)
@@ -251,26 +443,17 @@ object ScreenActionHelper {
                         stage = 1
                         readyAt = System.currentTimeMillis() + 1000L
                         clickNode(service, cBtn)
-                        handler.postDelayed({
-                            if (isPending()) tryHandle(service, service.rootInActiveWindow, handler)
-                        }, 1150L)
+                        scheduleTick(service, handler, 1150L)
                         return true
                     }
                     return false
                 }
                 if (stage == 1) {
                     val edit = findEditable(root, 0) ?: return false
-                    edit.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                    edit.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    val args = Bundle().apply {
-                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, commentText)
-                    }
-                    if (edit.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                    if (setEditText(edit, commentText)) {
                         stage = 2
                         readyAt = System.currentTimeMillis() + 700L
-                        handler.postDelayed({
-                            if (isPending()) tryHandle(service, service.rootInActiveWindow, handler)
-                        }, 850L)
+                        scheduleTick(service, handler, 850L)
                         return true
                     }
                     return false
@@ -290,26 +473,208 @@ object ScreenActionHelper {
         return false
     }
 
-    private fun findNthItem(root: AccessibilityNodeInfo, index: Int, minTop: Int, maxBottom: Int): AccessibilityNodeInfo? {
-        val items = ArrayList<Pair<Int, AccessibilityNodeInfo>>()
+    private fun submitActiveSearch(service: AccessibilityService, root: AccessibilityNodeInfo, edit: AccessibilityNodeInfo?) {
+        if (edit != null && Build.VERSION.SDK_INT >= 30) {
+            if (edit.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) {
+                return
+            }
+        }
+        val items = collectVisibleListItems(root, 180, 760)
+        if (items.isNotEmpty()) {
+            clickNode(service, items[0].second)
+            return
+        }
+        val btn = findButton(root, listOf("search", "go", "done", "খুঁজুন"), listOf("voice", "clear"), 0)
+        if (btn != null) clickNode(service, btn)
+    }
+
+    private fun collectVisibleListItems(
+        root: AccessibilityNodeInfo,
+        minTop: Int,
+        maxBottom: Int
+    ): List<Pair<String, AccessibilityNodeInfo>> {
+        val raw = ArrayList<Triple<Int, String, AccessibilityNodeInfo>>()
         fun walk(n: AccessibilityNodeInfo?, depth: Int) {
-            if (n == null || depth > 20) return
+            if (n == null || depth > 22) return
             if (n.isVisibleToUser && n.isClickable && !n.isEditable) {
                 val r = Rect()
                 n.getBoundsInScreen(r)
-                val label = ((n.text?.toString() ?: "") + " " + (n.contentDescription?.toString() ?: "")).lowercase(Locale.ROOT)
-                val isAd = label.contains("sponsored") || label.contains("install") || label.contains("showing results")
-                if (!isAd && r.top >= minTop && r.bottom <= maxBottom && r.width() > 260 && r.height() in 70..750) {
-                    if (items.none { kotlin.math.abs(it.first - r.top) < 60 }) {
-                        items.add(Pair(r.top, n))
+                val label = collectShortLabel(n, 0).lowercase(Locale.ROOT)
+                val isAd = label.contains("sponsored") || label.contains("install") ||
+                    label.contains("showing results") || label.contains("search instead") ||
+                    label.contains("explore(ad)")
+                if (!isAd && r.top >= minTop && r.bottom <= maxBottom && r.width() > 240 && r.height() in 70..950) {
+                    if (raw.none { abs(it.first - r.top) < 65 }) {
+                        val sig = label.ifBlank { "row_${scrollCount}_${r.top}_${r.height()}" }.take(80)
+                        raw.add(Triple(r.top, sig, n))
                     }
                 }
             }
             for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
         }
         walk(root, 0)
-        items.sortBy { it.first }
-        return items.getOrNull(index - 1)?.second
+        raw.sortBy { it.first }
+        return raw.map { Pair(it.second, it.third) }
+    }
+
+    private fun collectShortLabel(n: AccessibilityNodeInfo?, depth: Int): String {
+        if (n == null || depth > 4) return ""
+        val sb = StringBuilder()
+        n.text?.let { if (it.isNotBlank()) sb.append(it).append(" ") }
+        n.contentDescription?.let { if (it.isNotBlank()) sb.append(it).append(" ") }
+        if (sb.length < 60) {
+            for (i in 0 until n.childCount) {
+                val sub = collectShortLabel(n.getChild(i), depth + 1)
+                if (sub.isNotEmpty()) sb.append(sub).append(" ")
+                if (sb.length >= 80) break
+            }
+        }
+        return sb.toString().trim()
+    }
+
+    private fun findSearchTrigger(n: AccessibilityNodeInfo?, depth: Int, screenH: Int): AccessibilityNodeInfo? {
+        if (n == null || depth > 25) return null
+        if (n.isVisibleToUser) {
+            val r = Rect()
+            n.getBoundsInScreen(r)
+            if (r.top < screenH * 0.35f) {
+                val t = (n.text?.toString() ?: "").lowercase(Locale.ROOT)
+                val d = (n.contentDescription?.toString() ?: "").lowercase(Locale.ROOT)
+                val id = (n.viewIdResourceName ?: "").lowercase(Locale.ROOT)
+                val isVoiceOrClear = d.contains("voice") || d.contains("clear")
+                val match = !isVoiceOrClear && (
+                    t.contains("search") || t.contains("খুঁজুন") || t.contains("ask meta ai") ||
+                        d.contains("search") || d.contains("খুঁজুন") || id.contains("search")
+                    )
+                if (match) {
+                    val c = clickableParent(n)
+                    if (c != null) return c
+                }
+            }
+        }
+        for (i in 0 until n.childCount) {
+            val res = findSearchTrigger(n.getChild(i), depth + 1, screenH)
+            if (res != null) return res
+        }
+        return null
+    }
+
+    private fun findTopEditable(n: AccessibilityNodeInfo?, depth: Int, screenH: Int): AccessibilityNodeInfo? {
+        if (n == null || depth > 25) return null
+        if (n.isEditable && n.isVisibleToUser) {
+            val r = Rect()
+            n.getBoundsInScreen(r)
+            if (r.top < screenH * 0.38f) return n
+        }
+        for (i in 0 until n.childCount) {
+            val res = findTopEditable(n.getChild(i), depth + 1, screenH)
+            if (res != null) return res
+        }
+        return null
+    }
+
+    private fun findBottomEditable(n: AccessibilityNodeInfo?, depth: Int, screenH: Int): AccessibilityNodeInfo? {
+        if (n == null || depth > 25) return null
+        if (n.isEditable && n.isVisibleToUser) {
+            val r = Rect()
+            n.getBoundsInScreen(r)
+            if (r.top > screenH * 0.40f) return n
+        }
+        for (i in 0 until n.childCount) {
+            val res = findBottomEditable(n.getChild(i), depth + 1, screenH)
+            if (res != null) return res
+        }
+        return null
+    }
+
+    private fun findMatchingChatRow(
+        n: AccessibilityNodeInfo?,
+        target: String,
+        depth: Int,
+        screenH: Int,
+        screenW: Int
+    ): AccessibilityNodeInfo? {
+        if (n == null || depth > 25 || target.isBlank()) return null
+        val q = target.trim().removePrefix("@").lowercase(Locale.ROOT)
+        val firstWord = q.split(" ").firstOrNull { it.length >= 2 } ?: q
+        if (!n.isEditable && n.isVisibleToUser) {
+            val r = Rect()
+            n.getBoundsInScreen(r)
+            val id = (n.viewIdResourceName ?: "").lowercase(Locale.ROOT)
+            val isAvatar = id.contains("photo") || id.contains("avatar") || id.contains("picture") ||
+                id.contains("profile_image") || (r.right < screenW * 0.25f)
+            if (!isAvatar && r.top > screenH * 0.14f && r.bottom < screenH * 0.88f) {
+                val t = (n.text?.toString() ?: "").trim().lowercase(Locale.ROOT)
+                val d = (n.contentDescription?.toString() ?: "").trim().lowercase(Locale.ROOT)
+                val matched = t.contains(q) || d.contains(q) ||
+                    (firstWord.length >= 3 && (t.contains(firstWord) || d.contains(firstWord)))
+                if (matched) return n
+            }
+        }
+        for (i in 0 until n.childCount) {
+            val res = findMatchingChatRow(n.getChild(i), target, depth + 1, screenH, screenW)
+            if (res != null) return res
+        }
+        return null
+    }
+
+    private fun tapChatRow(service: AccessibilityService, row: AccessibilityNodeInfo, screenW: Int) {
+        val r = Rect()
+        row.getBoundsInScreen(r)
+        if (Build.VERSION.SDK_INT >= 24 && r.height() > 15) {
+            val path = Path().apply { moveTo(screenW * 0.55f, r.centerY().toFloat()) }
+            val g = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0L, 70L))
+                .build()
+            service.dispatchGesture(g, null, null)
+        } else {
+            clickNode(service, row)
+        }
+    }
+
+    private fun findSendButton(n: AccessibilityNodeInfo?, depth: Int, screenH: Int): AccessibilityNodeInfo? {
+        if (n == null || depth > 25) return null
+        if (n.isVisibleToUser && !n.isEditable) {
+            val r = Rect()
+            n.getBoundsInScreen(r)
+            if (r.top > screenH * 0.35f) {
+                val t = (n.text?.toString() ?: "").trim().lowercase(Locale.ROOT)
+                val d = (n.contentDescription?.toString() ?: "").trim().lowercase(Locale.ROOT)
+                val id = (n.viewIdResourceName ?: "").lowercase(Locale.ROOT)
+                val isSend = t == "send" || t == "পাঠান" ||
+                    d == "send" || d == "send message" || d.contains("send") || d.contains("পাঠান") ||
+                    id.endsWith(":id/send") || id.contains("send_button")
+                if (isSend) {
+                    val c = clickableParent(n)
+                    if (c != null) return c
+                }
+            }
+        }
+        for (i in 0 until n.childCount) {
+            val res = findSendButton(n.getChild(i), depth + 1, screenH)
+            if (res != null) return res
+        }
+        return null
+    }
+
+    private fun setEditText(edit: AccessibilityNodeInfo, text: String): Boolean {
+        edit.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        edit.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        return edit.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    private fun clickableParent(n: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        var cur = n
+        var up = 0
+        while (cur != null && up < 5) {
+            if (cur.isClickable) return cur
+            cur = cur.parent
+            up++
+        }
+        return n
     }
 
     private fun swipe(service: AccessibilityService, x1f: Float, y1f: Float, x2f: Float, y2f: Float) {
@@ -364,14 +729,7 @@ object ScreenActionHelper {
             val d = (n.contentDescription?.toString() ?: "").trim().lowercase(Locale.ROOT)
             val combined = "$t $d"
             if (bans.none { combined.contains(it) } && wants.any { t == it || d == it || d.startsWith(it) || t.startsWith(it) }) {
-                var cur: AccessibilityNodeInfo? = n
-                var up = 0
-                while (cur != null && up < 4) {
-                    if (cur.isClickable) return cur
-                    cur = cur.parent
-                    up++
-                }
-                return n
+                return clickableParent(n)
             }
         }
         for (i in 0 until n.childCount) {
