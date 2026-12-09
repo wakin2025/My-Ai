@@ -155,7 +155,7 @@ object ScreenActionHelper {
                 )
                 if (btn != null) {
                     clear()
-                    clickNode(service, btn)
+                    clickAndTapNode(service, btn)
                     return true
                 }
                 scheduleTick(service, handler, 600L)
@@ -170,10 +170,8 @@ object ScreenActionHelper {
                     edit.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                     return true
                 }
-                val btn = findSearchTrigger(root, 0, screenH)
-                if (btn != null) {
+                if (triggerSearchOpen(service, root, pkg, screenW, screenH)) {
                     clear()
-                    clickNode(service, btn)
                     return true
                 }
                 scheduleTick(service, handler, 600L)
@@ -198,10 +196,8 @@ object ScreenActionHelper {
                     edit.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                     return true
                 }
-                val btn = findSearchTrigger(root, 0, screenH)
-                if (btn != null) {
+                if (triggerSearchOpen(service, root, pkg, screenW, screenH)) {
                     clear()
-                    clickNode(service, btn)
                     return true
                 }
                 scheduleTick(service, handler, 600L)
@@ -214,10 +210,17 @@ object ScreenActionHelper {
                     ?: findBottomEditable(root, 0, screenH)
                     ?: findEditable(root, 0)
                 if (edit != null) {
-                    if (setEditText(edit, commentText)) {
+                    if (setEditText(service, edit, commentText)) {
                         clear()
                         return true
                     }
+                }
+                // যদি এখনো সার্চ বার খোলা না থাকে, আগে সার্চ আইকনে ক্লিক করে তারপর লিখবে
+                if (stage == 0 && triggerSearchOpen(service, root, pkg, screenW, screenH)) {
+                    stage = 1
+                    readyAt = System.currentTimeMillis() + 850L
+                    scheduleTick(service, handler, 950L)
+                    return true
                 }
                 scheduleTick(service, handler, 500L)
                 return false
@@ -239,13 +242,12 @@ object ScreenActionHelper {
                         addedNew++
                         if (seenItems.size == targetIndex) {
                             clear()
-                            clickNode(service, node)
+                            clickAndTapNode(service, node)
                             return true
                         }
                     }
                 }
 
-                // এখনো টার্গেট নাম্বারে পৌঁছায়নি -> নিচে স্ক্রল করে পরের আইটেম খুঁজবে
                 if (addedNew == 0) noNewScrolls++ else noNewScrolls = 0
                 if (noNewScrolls >= 5 || scrollCount >= targetIndex + 18) {
                     clear()
@@ -276,7 +278,6 @@ object ScreenActionHelper {
                             }
                             return true
                         }
-                        // Instagram home-এ থাকলে আগে DM আইকনে ক্লিক করবে
                         if (pkg.contains("instagram")) {
                             val dmBtn = findButton(
                                 root,
@@ -285,7 +286,7 @@ object ScreenActionHelper {
                                 0
                             )
                             if (dmBtn != null && findSearchTrigger(root, 0, screenH) == null) {
-                                clickNode(service, dmBtn)
+                                clickAndTapNode(service, dmBtn)
                                 readyAt = System.currentTimeMillis() + 1100L
                                 scheduleTick(service, handler, 1200L)
                                 return true
@@ -298,9 +299,7 @@ object ScreenActionHelper {
                             scheduleTick(service, handler, 350L)
                             return true
                         }
-                        val searchBtn = findSearchTrigger(root, 0, screenH)
-                        if (searchBtn != null) {
-                            clickNode(service, searchBtn)
+                        if (triggerSearchOpen(service, root, pkg, screenW, screenH)) {
                             stage = 1
                             readyAt = System.currentTimeMillis() + 850L
                             scheduleTick(service, handler, 950L)
@@ -311,7 +310,7 @@ object ScreenActionHelper {
                     }
                     1 -> {
                         val edit = findTopEditable(root, 0, screenH)
-                        if (edit != null && setEditText(edit, commentText)) {
+                        if (edit != null && setEditText(service, edit, commentText)) {
                             stage = 2
                             readyAt = System.currentTimeMillis() + 1200L
                             scheduleTick(service, handler, 1300L)
@@ -338,7 +337,7 @@ object ScreenActionHelper {
                     }
                     3 -> {
                         val msgBox = findBottomEditable(root, 0, screenH) ?: findEditable(root, 0)
-                        if (msgBox != null && setEditText(msgBox, extraText)) {
+                        if (msgBox != null && setEditText(service, msgBox, extraText)) {
                             clear()
                             return true
                         }
@@ -352,7 +351,7 @@ object ScreenActionHelper {
                 val sendBtn = findSendButton(root, 0, screenH)
                 if (sendBtn != null) {
                     clear()
-                    clickNode(service, sendBtn)
+                    clickAndTapNode(service, sendBtn)
                     return true
                 }
                 scheduleTick(service, handler, 500L)
@@ -368,7 +367,7 @@ object ScreenActionHelper {
                 )
                 if (btn != null) {
                     clear()
-                    clickNode(service, btn)
+                    clickAndTapNode(service, btn)
                     return true
                 }
                 return false
@@ -394,7 +393,7 @@ object ScreenActionHelper {
                     cm.primaryClip?.getItemAt(0)?.coerceToText(service)?.toString() ?: ""
                 } catch (_: Exception) { "" }
                 if (clip.isNotEmpty()) {
-                    setEditText(edit, clip)
+                    setEditText(service, edit, clip)
                 }
                 clear()
                 return true
@@ -428,7 +427,7 @@ object ScreenActionHelper {
                 val btn = findButton(root, listOf("like", "লাইক"), listOf("unlike", "liked", "dislike", "comment", "share"), 0)
                 if (btn != null) {
                     clear()
-                    clickNode(service, btn)
+                    clickAndTapNode(service, btn)
                     return true
                 }
                 clear()
@@ -442,7 +441,7 @@ object ScreenActionHelper {
                     if (cBtn != null) {
                         stage = 1
                         readyAt = System.currentTimeMillis() + 1000L
-                        clickNode(service, cBtn)
+                        clickAndTapNode(service, cBtn)
                         scheduleTick(service, handler, 1150L)
                         return true
                     }
@@ -450,7 +449,7 @@ object ScreenActionHelper {
                 }
                 if (stage == 1) {
                     val edit = findEditable(root, 0) ?: return false
-                    if (setEditText(edit, commentText)) {
+                    if (setEditText(service, edit, commentText)) {
                         stage = 2
                         readyAt = System.currentTimeMillis() + 700L
                         scheduleTick(service, handler, 850L)
@@ -462,13 +461,38 @@ object ScreenActionHelper {
                     val postBtn = findButton(root, listOf("post", "send", "পোস্ট", "পাঠান"), listOf("cancel", "close"), 0)
                     if (postBtn != null) {
                         clear()
-                        clickNode(service, postBtn)
+                        clickAndTapNode(service, postBtn)
                         return true
                     }
                     clear()
                     return true
                 }
             }
+        }
+        return false
+    }
+
+    private fun triggerSearchOpen(
+        service: AccessibilityService,
+        root: AccessibilityNodeInfo,
+        pkg: String,
+        screenW: Int,
+        screenH: Int
+    ): Boolean {
+        val btn = findSearchTrigger(root, 0, screenH)
+        if (btn != null) {
+            val r = Rect()
+            btn.getBoundsInScreen(r)
+            btn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            if (Build.VERSION.SDK_INT >= 24 && r.width() > 8 && r.height() > 8) {
+                tap(service, r.centerX().toFloat(), r.centerY().toFloat())
+            }
+            return true
+        }
+        // YouTube-এর টপ-রাইট সার্চ আইকনের ফলব্যাক কো-অর্ডিনেট
+        if (Build.VERSION.SDK_INT >= 24 && (pkg.contains("youtube") || pkg.contains("vanced"))) {
+            tap(service, screenW * 0.87f, screenH * 0.085f)
+            return true
         }
         return false
     }
@@ -481,11 +505,11 @@ object ScreenActionHelper {
         }
         val items = collectVisibleListItems(root, 180, 760)
         if (items.isNotEmpty()) {
-            clickNode(service, items[0].second)
+            clickAndTapNode(service, items[0].second)
             return
         }
         val btn = findButton(root, listOf("search", "go", "done", "খুঁজুন"), listOf("voice", "clear"), 0)
-        if (btn != null) clickNode(service, btn)
+        if (btn != null) clickAndTapNode(service, btn)
     }
 
     private fun collectVisibleListItems(
@@ -622,13 +646,9 @@ object ScreenActionHelper {
         val r = Rect()
         row.getBoundsInScreen(r)
         if (Build.VERSION.SDK_INT >= 24 && r.height() > 15) {
-            val path = Path().apply { moveTo(screenW * 0.55f, r.centerY().toFloat()) }
-            val g = GestureDescription.Builder()
-                .addStroke(GestureDescription.StrokeDescription(path, 0L, 70L))
-                .build()
-            service.dispatchGesture(g, null, null)
+            tap(service, screenW * 0.55f, r.centerY().toFloat())
         } else {
-            clickNode(service, row)
+            clickAndTapNode(service, row)
         }
     }
 
@@ -657,13 +677,21 @@ object ScreenActionHelper {
         return null
     }
 
-    private fun setEditText(edit: AccessibilityNodeInfo, text: String): Boolean {
+    private fun setEditText(ctx: Context, edit: AccessibilityNodeInfo, text: String): Boolean {
         edit.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         edit.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
-        return edit.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        if (edit.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return true
+        // ফলব্যাক: ক্লিপবোর্ড পেস্ট
+        return try {
+            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("Nabo", text))
+            edit.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun clickableParent(n: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
@@ -675,6 +703,15 @@ object ScreenActionHelper {
             up++
         }
         return n
+    }
+
+    private fun tap(service: AccessibilityService, x: Float, y: Float) {
+        if (Build.VERSION.SDK_INT < 24) return
+        val path = Path().apply { moveTo(x, y) }
+        val g = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 70L))
+            .build()
+        service.dispatchGesture(g, null, null)
     }
 
     private fun swipe(service: AccessibilityService, x1f: Float, y1f: Float, x2f: Float, y2f: Float) {
@@ -704,16 +741,12 @@ object ScreenActionHelper {
         service.dispatchGesture(g, null, null)
     }
 
-    private fun clickNode(service: AccessibilityService, node: AccessibilityNodeInfo) {
+    private fun clickAndTapNode(service: AccessibilityService, node: AccessibilityNodeInfo) {
         if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
         val rect = Rect()
         node.getBoundsInScreen(rect)
         if (Build.VERSION.SDK_INT >= 24 && rect.width() > 10 && rect.height() > 10) {
-            val path = Path().apply { moveTo(rect.centerX().toFloat(), rect.centerY().toFloat()) }
-            val g = GestureDescription.Builder()
-                .addStroke(GestureDescription.StrokeDescription(path, 0L, 70L))
-                .build()
-            service.dispatchGesture(g, null, null)
+            tap(service, rect.centerX().toFloat(), rect.centerY().toFloat())
         }
     }
 
