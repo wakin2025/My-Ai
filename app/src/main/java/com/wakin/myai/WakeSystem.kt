@@ -670,7 +670,7 @@ class WakeService : Service() {
         r.startListening(intent)
     }
 
-    // সব কমান্ড সরাসরি AI ব্রেনে যাবে — ভাষা, ভুল বানান ও পুরো টাস্ক নিজেই বুঝে NaboAgent দিয়ে শেষ করবে
+    // সব কমান্ড সরাসরি AI ব্রেনে যাবে — ব্যাকআপ মডেলসহ
     private fun resolveBgCommandWithAi(raw: String, onDone: (Boolean) -> Unit) {
         val key = getSharedPreferences("myai", Context.MODE_PRIVATE).getString("key", "")?.trim() ?: ""
         if (key.isEmpty()) {
@@ -680,23 +680,14 @@ class WakeService : Service() {
         val screenCtx = ScreenReaderHelper.getScreenSummary().take(350)
         thread {
             var json: JSONObject? = null
-            try {
-                val url = URL("https", "generativelanguage.googleapis.com", "/v1beta/models/gemini-3.5-flash-lite:generateContent")
-                val conn = url.openConnection() as HttpURLConnection
-                conn.requestMethod = "POST"
-                conn.setRequestProperty("Content-Type", "application/json")
-                conn.setRequestProperty("x-goog-api-key", key)
-                conn.connectTimeout = 9000
-                conn.readTimeout = 14000
-                conn.doOutput = true
-
-                val prompt = """
+            val prompt = """
 You are Nabo's intelligent brain.
 IMPORTANT: The phone's speech-to-text is set to Bangla (bn-BD), so when the user speaks Hindi, English, Hinglish, or Banglish, it often gets transcribed phonetically in Bangla script with errors!
 Examples:
 - "ইউটিউবে হাম নাবা মেরে এই গানটা প্লে করো" -> User wants to play the Hindi song "Humnava Mere" on YouTube!
 - "ইউটিউবে চলো গানটা প্লে করো" -> User wants to play "Choo Lo" on YouTube!
 - "ইউটিউবে আরিজু গানটা প্লে করো" -> User wants to play "Aarzu" on YouTube!
+- "প্রথম গানটা প্লে করো" -> Click the 1st video/song on the current screen!
 - "হিন্দিতে লেখো চলো" -> Type "चलो"
 - "সাজবার ওপেন কর" -> Open search bar
 - "ডুবে যাও" -> Open YouTube
@@ -707,7 +698,7 @@ User said: "$raw"
 Understand the user's TRUE intent and language, fix any phonetic/STT errors, and return ONLY ONE compact JSON object (no markdown, no explanation):
 1. Multi-step autonomous phone task (DEFAULT for playing songs/videos, searching and clicking, sending messages, navigating apps, or anything that needs thinking & ad-skipping until done):
    {"action":"autonomous_task","goal":"Clear, corrected English instruction for the autonomous agent (e.g. 'Open YouTube, search Humnava Mere, play the song, and skip any ads')"}
-2. Simple instant screen action (ONLY for 1-tap actions like scroll, next reel, like, back, home, click send, type text into already open box):
+2. Simple instant screen action (ONLY for 1-tap actions like scroll, next reel, like, back, home, click send, type text into already open box, click 1st/Nth video):
    {"action":"screen_action","type":"smart_search|open_search|submit_search|type_text|click_nth|click_send|next_reel|prev_reel|open_reels|like|comment|copy_screen|paste_text|click_call|back|home","text":"exact text in requested script (Hindi/Bangla/English)","index":1}
 3. Just open an app (when user ONLY says open app):
    {"action":"open_app","app":"youtube|facebook|instagram|whatsapp|messenger|chrome|settings|camera|gallery|spotify|tiktok|telegram|maps"}
@@ -719,28 +710,48 @@ Understand the user's TRUE intent and language, fix any phonetic/STT errors, and
    {"action":"reply","text":"short 1-line natural reply in user's language"}
 """.trimIndent()
 
-                val body = JSONObject()
-                    .put("generationConfig", JSONObject().put("temperature", 0.2).put("maxOutputTokens", 250))
-                    .put(
-                        "contents",
-                        JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt))))
-                    )
-                conn.outputStream.use { it.write(body.toString().toByteArray()) }
-                if (conn.responseCode in 200..299) {
-                    val resp = conn.inputStream.bufferedReader().use { it.readText() }
-                    var text = JSONObject(resp)
-                        .optJSONArray("candidates")?.optJSONObject(0)
-                        ?.optJSONObject("content")
-                        ?.optJSONArray("parts")?.optJSONObject(0)
-                        ?.optString("text", "")?.trim() ?: ""
-                    text = text.removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
-                    val start = text.indexOf('{')
-                    val end = text.lastIndexOf('}')
-                    if (start >= 0 && end > start) {
-                        json = JSONObject(text.substring(start, end + 1))
+            val models = listOf(
+                "gemini-2.5-flash",
+                "gemini-2.5-flash-lite",
+                "gemini-3.5-flash-lite",
+                "gemini-3.8-flash",
+                "gemini-3.1-flash-lite"
+            )
+            for (model in models) {
+                try {
+                    val url = URL("https", "generativelanguage.googleapis.com", "/v1beta/models/$model:generateContent")
+                    val conn = url.openConnection() as HttpURLConnection
+                    conn.requestMethod = "POST"
+                    conn.setRequestProperty("Content-Type", "application/json")
+                    conn.setRequestProperty("x-goog-api-key", key)
+                    conn.connectTimeout = 9000
+                    conn.readTimeout = 14000
+                    conn.doOutput = true
+
+                    val body = JSONObject()
+                        .put("generationConfig", JSONObject().put("temperature", 0.2).put("maxOutputTokens", 250))
+                        .put(
+                            "contents",
+                            JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt))))
+                        )
+                    conn.outputStream.use { it.write(body.toString().toByteArray()) }
+                    if (conn.responseCode in 200..299) {
+                        val resp = conn.inputStream.bufferedReader().use { it.readText() }
+                        var text = JSONObject(resp)
+                            .optJSONArray("candidates")?.optJSONObject(0)
+                            ?.optJSONObject("content")
+                            ?.optJSONArray("parts")?.optJSONObject(0)
+                            ?.optString("text", "")?.trim() ?: ""
+                        text = text.removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+                        val start = text.indexOf('{')
+                        val end = text.lastIndexOf('}')
+                        if (start >= 0 && end > start) {
+                            json = JSONObject(text.substring(start, end + 1))
+                            break
+                        }
                     }
-                }
-            } catch (_: Exception) {}
+                } catch (_: Exception) {}
+            }
 
             handler.post {
                 val obj = json
@@ -807,7 +818,6 @@ Understand the user's TRUE intent and language, fix any phonetic/STT errors, and
         updateNotification("Shunechi: $raw")
         logToChat("user", raw)
 
-        // শুধু থামানো/ঘুমানোর কমান্ড সাথে সাথে কাজ করবে
         val stopWords = listOf("ঘুমাও", "বন্ধ হও", "বন্ধ করো", "থামো", "চুপ করো", "ghumao", "gumaow", "bondho", "thamo", "stop", "सो जाओ", "बंद करो", "चुप रहो")
         if (stopWords.any { low.contains(it) }) {
             NaboAgent.stop("User stopped")
@@ -816,7 +826,6 @@ Understand the user's TRUE intent and language, fix any phonetic/STT errors, and
             return
         }
 
-        // বাকি সবকিছু সরাসরি AI ব্রেন + NaboAgent দিয়ে ভাববে ও কন্ট্রোল করবে
         resolveBgCommandWithAi(raw, onDone)
     }
 
