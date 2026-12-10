@@ -114,10 +114,11 @@ object SpeakerStore {
 }
 
 object VoskFiles {
-    const val MODEL_URL = "[https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip](https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip)"
+    const val MODEL_HOST = "alphacephei.com"
+    const val MODEL_PATH = "/vosk/models/vosk-model-small-en-us-0.15.zip"
     const val MODEL_DIR = "vosk-model-small-en-us-0.15"
 
-    const val SPK_URL = "[https://alphacephei.com/vosk/models/vosk-model-spk-0.4.zip](https://alphacephei.com/vosk/models/vosk-model-spk-0.4.zip)"
+    const val SPK_PATH = "/vosk/models/vosk-model-spk-0.4.zip"
     const val SPK_DIR = "vosk-model-spk-0.4"
 
     fun ensureMainModel(ctx: Context, onStatus: (String) -> Unit): File {
@@ -127,7 +128,7 @@ object VoskFiles {
             root.mkdirs()
             onStatus("Prothom bar: main model namachhi (~40MB)...")
             val zip = File(ctx.cacheDir, "model.zip")
-            download(MODEL_URL, zip)
+            download(URL("https", MODEL_HOST, MODEL_PATH), zip)
             onStatus("Main model khulchi...")
             unzip(zip, root)
             zip.delete()
@@ -143,7 +144,7 @@ object VoskFiles {
             root.mkdirs()
             onStatus("Voice model namachhi (~13MB)...")
             val zip = File(ctx.cacheDir, "spk.zip")
-            download(SPK_URL, zip)
+            download(URL("https", MODEL_HOST, SPK_PATH), zip)
             onStatus("Voice model khulchi...")
             unzip(zip, root)
             zip.delete()
@@ -152,8 +153,8 @@ object VoskFiles {
         return File(root, SPK_DIR)
     }
 
-    private fun download(urlStr: String, out: File) {
-        val conn = URL(urlStr).openConnection() as HttpURLConnection
+    private fun download(url: URL, out: File) {
+        val conn = url.openConnection() as HttpURLConnection
         conn.connectTimeout = 45000
         conn.readTimeout = 180000
         conn.instanceFollowRedirects = true
@@ -746,7 +747,7 @@ class WakeService : Service() {
             if (converted.isEmpty()) {
                 try {
                     val q = URLEncoder.encode(clean, "UTF-8")
-                    val url = URL("[https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=$targetLang&dt=t&q=$q](https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=$targetLang&dt=t&q=$q)")
+                    val url = URL("https", "translate.googleapis.com", "/translate_a/single?client=gtx&sl=auto&tl=$targetLang&dt=t&q=$q")
                     val conn = url.openConnection() as HttpURLConnection
                     conn.setRequestProperty("User-Agent", "Mozilla/5.0")
                     conn.connectTimeout = 6000
@@ -786,7 +787,6 @@ class WakeService : Service() {
         }
     }
 
-    // যেকোনো ভুল বানান, বাংলা, হিন্দি, ইংলিশ বা ভয়েস-টু-টেক্সট এরর AI দিয়ে বুঝে অ্যাকশন নেবে
     private fun resolveBgCommandWithAi(raw: String, onDone: (Boolean) -> Unit) {
         val key = getSharedPreferences("myai", Context.MODE_PRIVATE).getString("key", "")?.trim() ?: ""
         if (key.isEmpty()) {
@@ -936,7 +936,6 @@ Infer the user's TRUE intent and return ONLY a single compact JSON object (no ma
         updateNotification("Shunechi: $raw")
         logToChat("user", raw)
 
-        // ১) ঘুম / বন্ধ / থামো / চুপ
         val stopWords = listOf("ঘুমাও", "বন্ধ হও", "বন্ধ করো", "থামো", "চুপ করো", "ghumao", "gumaow", "bondho", "thamo", "stop", "सो जाओ", "बंद करो", "चुप रहो")
         if (stopWords.any { low.contains(it) }) {
             NaboAgent.stop("User stopped")
@@ -945,7 +944,6 @@ Infer the user's TRUE intent and return ONLY a single compact JSON object (no ma
             return
         }
 
-        // ২) ডিরেক্ট গান প্লে
         val wantsPlay = low.contains("প্লে") || low.contains("play") || low.contains("চালাও") || low.contains("चलाओ") || low.contains("बजाओ")
         val num = extractNumber(low)
         if (wantsPlay && num == 0 && (low.contains("গান") || low.contains("song") || low.contains("गाना") || low.contains("ইউটিউব") || low.contains("youtube") || low.contains("ভ্যান্সড") || low.contains("vanced") || low.contains("playit"))) {
@@ -963,7 +961,6 @@ Infer the user's TRUE intent and return ONLY a single compact JSON object (no ma
             }
         }
 
-        // ৩) ইউটিউবে সার্চ
         if ((low.contains("ইউটিউব") || low.contains("youtube")) && (low.contains("সার্চ") || low.contains("search"))) {
             val reqLang = detectRequestedLang(low)
             val qRaw = raw.replace(
@@ -988,7 +985,6 @@ Infer the user's TRUE intent and return ONLY a single compact JSON object (no ma
             }
         }
 
-        // ৪) যেকোনো নাম্বারের (১ থেকে ১০০+) ভিডিও / মেসেজ ক্লিক
         if (num > 0 && (low.contains("ভিডিও") || low.contains("video") || low.contains("वीडियो") || low.contains("মেসেজ") || low.contains("message") ||
                 low.contains("নাম্বার") || low.contains("নং") || low.contains("no") || low.contains("টা") ||
                 low.contains("খোলো") || low.contains("খুলো") || low.contains("প্লে") || low.contains("play"))
@@ -1001,7 +997,6 @@ Infer the user's TRUE intent and return ONLY a single compact JSON object (no ma
             return
         }
 
-        // ৫) সেন্ড করো
         if (low == "সেন্ড করো" || low == "সেন্ড কর" || low == "সেন্ড" || low == "পাঠাও" || low == "send koro" || low == "send" || low == "भेजो") {
             if (!warnNeedAccessibility()) {
                 ScreenActionHelper.arm("click_send")
@@ -1011,7 +1006,6 @@ Infer the user's TRUE intent and return ONLY a single compact JSON object (no ma
             return
         }
 
-        // ৬) চ্যাটে লেখা
         val chatTypeMatch = Regex("(?i)(.+?)\\s*(?:এর\\s*চ্যাটে|র\\s*চ্যাটে|er\\s*chat\\s*e)\\s*(?:বাংলায়|বাংলাতে|হিন্দিতে|ইংলিশে|ইংরেজিতে|bangla te|hindi te|english e)?\\s*(?:লেখো|লিখো|লেখ|লিখ|lekho|likho)\\s+(.+)").find(raw)
         if (chatTypeMatch != null) {
             if (!warnNeedAccessibility()) {
@@ -1027,7 +1021,6 @@ Infer the user's TRUE intent and return ONLY a single compact JSON object (no ma
             return
         }
 
-        // ৭) চ্যাট খোলা
         val chatOpenMatch = Regex("(?i)(.+?)\\s*(?:এর\\s*চ্যাট|র\\s*চ্যাট|er\\s*chat)\\s*(?:খোলো|খুলো|খোল|khulo|kholo|open)").find(raw)
         if (chatOpenMatch != null) {
             if (!warnNeedAccessibility()) {
@@ -1041,7 +1034,6 @@ Infer the user's TRUE intent and return ONLY a single compact JSON object (no ma
             return
         }
 
-        // ৮) যেকোনো জায়গায় বাংলা / হিন্দি / ইংলিশে লেখা
         if (low.contains("লেখো") || low.contains("লিখো") || low.contains("লেখ") || low.contains("লিখ") ||
             low.contains("lekho") || low.contains("likho") || low.contains("likh") || low.contains("लिखो") || low.contains("type ")
         ) {
@@ -1067,7 +1059,6 @@ Infer the user's TRUE intent and return ONLY a single compact JSON object (no ma
             return
         }
 
-        // ৯) স্মার্ট সার্চ
         if (low.contains("সার্চ-এ যাও") || low.contains("সার্চে যাও") || low.contains("search e jaw") || low.contains("search e jao") ||
             low.contains("সার্চ বার") || low.contains("সাজবার") || low.contains("search bar") ||
             low.contains("সার্চ খোল") || low.contains("সার্চ খুল") || low.contains("সার্চ ওপেন") ||
@@ -1081,7 +1072,6 @@ Infer the user's TRUE intent and return ONLY a single compact JSON object (no ma
             return
         }
 
-        // ১০) কপি / পেস্ট
         if (low.contains("কপি") || low.contains("copy")) {
             if (!warnNeedAccessibility()) {
                 ScreenActionHelper.arm("copy_screen")
@@ -1099,7 +1089,6 @@ Infer the user's TRUE intent and return ONLY a single compact JSON object (no ma
             return
         }
 
-        // ১১) রিল, স্ক্রল, লাইক, কমেন্ট, ব্যাক, হোম
         if (low.contains("পরের রিল") || low.contains("নেক্সট রিল") || low.contains("porer reel") || low.contains("next reel") ||
             low.contains("নিচে স্ক্রল") || low.contains("niche scroll") || low.contains("scroll down")
         ) {
@@ -1137,7 +1126,6 @@ Infer the user's TRUE intent and return ONLY a single compact JSON object (no ma
             return
         }
 
-        // ১২) কল কন্ট্রোল
         if (low.contains("কল কাট") || low.contains("কল কেটে") || low.contains("রিজেক্ট") || low.contains("reject")) {
             if (!warnNeedAccessibility()) {
                 CallControlHelper.arm("reject")
@@ -1155,7 +1143,6 @@ Infer the user's TRUE intent and return ONLY a single compact JSON object (no ma
             return
         }
 
-        // ১৩) স্ক্রিন পড়া
         if (low.contains("স্ক্রিন") || low.contains("সামনে কি") || low.contains("সামনে কী") || low.contains("screen")) {
             val s = ScreenReaderHelper.getScreenSummary()
             val reply = if (s.isNotEmpty()) s.take(220) else "স্ক্রিনে কোনো লেখা পাইনি।"
@@ -1165,7 +1152,6 @@ Infer the user's TRUE intent and return ONLY a single compact JSON object (no ma
             return
         }
 
-        // ১৪) বাকি সবকিছু (ভুল বানান, হিন্দি, ইংলিশ, যেকোনো অ্যাপ খোলা বা জটিল টাস্ক) স্মার্ট AI নিজে বুঝে কাজ করবে!
         resolveBgCommandWithAi(raw, onDone)
     }
 
