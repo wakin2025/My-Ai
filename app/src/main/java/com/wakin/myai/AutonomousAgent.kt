@@ -28,6 +28,7 @@ object NaboAgent {
     @Volatile private var currentGoal = ""
     @Volatile private var stepCount = 0
     @Volatile private var appCtx: Context? = null
+    @Volatile private var lastApiError = ""
 
     private const val MAX_STEPS = 16
     private val stepHistory = ArrayList<String>()
@@ -46,10 +47,11 @@ object NaboAgent {
         appCtx = ctx.applicationContext
         currentGoal = cleanGoal
         stepCount = 0
+        lastApiError = ""
         stepHistory.clear()
         running = true
         handler.removeCallbacksAndMessages(null)
-        showToast("Nabo Agent shuru: ${cleanGoal.take(40)}")
+        showToast("Nabo Agent shuru: ${cleanGoal.take(35)}")
         logNote("Agent Started: $cleanGoal")
         handler.postDelayed({ runNextStep() }, 700L)
     }
@@ -67,7 +69,7 @@ object NaboAgent {
         val ctx = appCtx ?: run { stop("No context"); return }
         val service = WaSendService.instance
         if (service == null) {
-            stop("Accessibility service chalu nai")
+            stop("Accessibility (MyAI) chalu nai! Settings theke ON koro.")
             return
         }
 
@@ -99,8 +101,13 @@ object NaboAgent {
             handler.post {
                 if (!running) return@post
                 if (decision == null) {
-                    stepHistory.add("Step $stepCount: AI response error, retrying")
-                    handler.postDelayed({ runNextStep() }, 1500L)
+                    val err = lastApiError.ifEmpty { "AI response error" }
+                    logNote("Agent Step $stepCount Error:$err")
+                    if (stepCount >= 3) {
+                        stop("AI Error: $err")
+                        return@post
+                    }
+                    handler.postDelayed({ runNextStep() }, 1800L)
                     return@post
                 }
                 executeDecision(ctx, service, elements, decision)
@@ -256,7 +263,13 @@ RULES:
 - {"thought":"short reasoning","action":"done","message":"Short confirmation in user's language"}
 """.trimIndent()
 
-        val models = listOf("gemini-3.5-flash-lite", "gemini-3.8-flash")
+        val models = listOf(
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-lite",
+            "gemini-3.5-flash-lite",
+            "gemini-3.8-flash",
+            "gemini-3.1-flash-lite"
+        )
         for (model in models) {
             try {
                 val url = URL("https", "generativelanguage.googleapis.com", "/v1beta/models/$model:generateContent")
@@ -276,7 +289,8 @@ RULES:
                     )
                 conn.outputStream.use { it.write(body.toString().toByteArray()) }
 
-                if (conn.responseCode in 200..299) {
+                val code = conn.responseCode
+                if (code in 200..299) {
                     val resp = conn.inputStream.bufferedReader().use { it.readText() }
                     var text = JSONObject(resp)
                         .optJSONArray("candidates")?.optJSONObject(0)
@@ -289,8 +303,14 @@ RULES:
                     if (s >= 0 && e > s) {
                         return JSONObject(text.substring(s, e + 1))
                     }
+                    lastApiError = "Invalid JSON from $model"
+                } else {
+                    val errText = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
+                    lastApiError = "HTTP $code ($model): ${errText.take(80)}"
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                lastApiError = "${e.javaClass.simpleName}: ${e.message?.take(60)}"
+            }
         }
         return null
     }
