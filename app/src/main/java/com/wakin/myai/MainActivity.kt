@@ -272,6 +272,27 @@ class MainActivity : Activity() {
         LifetimeChatStore.saveChat(this, activeChatId, uiMessages, history)
     }
 
+    private fun sanitizedHistory(): JSONArray {
+        val clean = JSONArray()
+        var lastRole = ""
+        for (i in 0 until history.length()) {
+            val item = history.optJSONObject(i) ?: continue
+            val role = item.optString("role", "")
+            if (role.isEmpty()) continue
+            if (clean.length() == 0 && role != "user") continue
+            if (role == lastRole) {
+                clean.put(clean.length() - 1, item)
+            } else {
+                clean.put(item)
+                lastRole = role
+            }
+        }
+        while (clean.length() > 0 && clean.optJSONObject(clean.length() - 1)?.optString("role") != "user") {
+            clean.remove(clean.length() - 1)
+        }
+        return clean
+    }
+
     private fun openChatListDialog() {
         val dark = ThemeStore.isDark(this)
         val root = LinearLayout(this).apply {
@@ -2009,7 +2030,7 @@ class MainActivity : Activity() {
         val body = JSONObject()
             .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemText()))))
             .put("tools", tools())
-            .put("contents", history)
+            .put("contents", sanitizedHistory())
         conn.outputStream.use { it.write(body.toString().toByteArray()) }
 
         val code = conn.responseCode
