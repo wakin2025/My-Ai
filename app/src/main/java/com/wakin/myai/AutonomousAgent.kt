@@ -6,25 +6,16 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Color
 import android.graphics.Path
-import android.graphics.PixelFormat
 import android.graphics.Rect
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
+import android.os.PowerManager
 import android.util.Base64
 import android.view.Display
-import android.view.Gravity
-import android.view.View
-import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.LinearLayout
-import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
@@ -49,11 +40,6 @@ object NaboAgent {
     private const val MAX_STEPS = 18
     private val stepHistory = ArrayList<String>()
 
-    // লাইভ ফ্লোটিং স্ট্যাটাস পিল
-    private var pillView: View? = null
-    private var pillText: TextView? = null
-    private var pillWm: WindowManager? = null
-
     private data class UiElement(
         val id: Int,
         val role: String,
@@ -62,7 +48,7 @@ object NaboAgent {
         val node: AccessibilityNodeInfo
     )
 
-    fun start(ctx: Context, goal: String) {
+    fun start(ctx: Context, goal: String, initialDelayMs: Long = 1300L) {
         val cleanGoal = goal.trim()
         if (cleanGoal.isEmpty()) return
         appCtx = ctx.applicationContext
@@ -72,26 +58,38 @@ object NaboAgent {
         stepHistory.clear()
         running = true
         handler.removeCallbacksAndMessages(null)
-        showStatusPill("Thinking: ${cleanGoal.take(32)}...")
+        showToast("Nabo Agent shuru: ${cleanGoal.take(35)}")
         logNote("Agent Started: $cleanGoal")
-        handler.postDelayed({ runNextStep() }, 450L)
+        handler.postDelayed({ runNextStep() }, initialDelayMs)
     }
 
     fun stop(reason: String = "Stopped by user") {
-        if (!running) {
-            removeStatusPill()
-            return
-        }
+        if (!running) return
         running = false
         handler.removeCallbacksAndMessages(null)
-        removeStatusPill()
         showToast("Nabo: $reason")
         logNote("Agent Finished: $reason")
+    }
+
+    private fun isScreenOn(ctx: Context): Boolean {
+        return try {
+            val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
+            pm.isInteractive
+        } catch (_: Exception) {
+            true
+        }
     }
 
     private fun runNextStep() {
         if (!running) return
         val ctx = appCtx ?: run { stop("No context"); return }
+
+        // স্ক্রিন অফ থাকলে অযথা API কল না করে থেমে যাবে
+        if (!isScreenOn(ctx)) {
+            stop("Screen off")
+            return
+        }
+
         val service = WaSendService.instance
         if (service == null) {
             stop("Accessibility (MyAI) chalu nai! Settings theke ON koro.")
@@ -106,7 +104,7 @@ object NaboAgent {
 
         val root = service.rootInActiveWindow
         if (root == null) {
-            handler.postDelayed({ runNextStep() }, 650L)
+            handler.postDelayed({ runNextStep() }, 900L)
             return
         }
 
@@ -116,10 +114,9 @@ object NaboAgent {
         // ১) হাইব্রিড ফাস্ট-পাথ: স্ক্রিনে Skip Ad দেখলেই ০ সেকেন্ডে লোকালি কেটে দেবে
         val fastAd = findInstantAdSkip(elements)
         if (fastAd != null) {
-            updateStatusPill("Skipping Ad...")
             clickOrTap(service, fastAd.node, fastAd.bounds)
             stepHistory.add("Step $stepCount [fast_skip_ad]: Skipped '${fastAd.label}'")
-            handler.postDelayed({ runNextStep() }, 700L)
+            handler.postDelayed({ runNextStep() }, 800L)
             return
         }
 
@@ -133,12 +130,9 @@ object NaboAgent {
             return
         }
 
-        updateStatusPill("Step $stepCount: Seeing screen...")
-
         // ২) স্ক্রিনশট ভিশন (Android 11+ এ ছবি তুলে AI-কে দেখাবে, নাহলে টেক্সট-অনলি চলবে)
         captureCompactScreenshot(service) { b64Image ->
             if (!running) return@captureCompactScreenshot
-            updateStatusPill("Step $stepCount: Thinking...")
             thread {
                 val decision = askBrain(apiKey, currentGoal, stepCount, uiDump, stepHistory, b64Image)
                 handler.post {
@@ -150,7 +144,7 @@ object NaboAgent {
                             stop("AI Error: $err")
                             return@post
                         }
-                        handler.postDelayed({ runNextStep() }, 1200L)
+                        handler.postDelayed({ runNextStep() }, 1500L)
                         return@post
                     }
                     executeDecision(ctx, service, elements, decision)
@@ -258,11 +252,7 @@ object NaboAgent {
         stepHistory.add("Step $stepCount [$action]:$thought")
         if (stepHistory.size > 10) stepHistory.removeAt(0)
 
-        if (thought.isNotEmpty()) {
-            updateStatusPill(thought.take(42))
-        }
-
-        var nextDelay = 800L
+        var nextDelay = 950L
 
         when (action) {
             "done" -> {
@@ -279,7 +269,7 @@ object NaboAgent {
                         stepHistory.add("Note: App '$appName' not found")
                     }
                 }
-                nextDelay = 1250L
+                nextDelay = 1600L
             }
 
             "click" -> {
@@ -290,7 +280,7 @@ object NaboAgent {
                 } else {
                     stepHistory.add("Note: Element #$id not found on screen")
                 }
-                nextDelay = 850L
+                nextDelay = 1000L
             }
 
             "tap" -> {
@@ -300,7 +290,7 @@ object NaboAgent {
                 if (x in 0f..dm.widthPixels.toFloat() && y in 0f..dm.heightPixels.toFloat()) {
                     tap(service, x, y)
                 }
-                nextDelay = 850L
+                nextDelay = 1000L
             }
 
             "type" -> {
@@ -320,35 +310,35 @@ object NaboAgent {
                 } else {
                     stepHistory.add("Note: Input box #$id not found")
                 }
-                nextDelay = 900L
+                nextDelay = 1100L
             }
 
             "scroll_down" -> {
                 swipe(service, 0.50f, 0.78f, 0.50f, 0.24f)
-                nextDelay = 750L
+                nextDelay = 850L
             }
 
             "scroll_up" -> {
                 swipe(service, 0.50f, 0.26f, 0.50f, 0.78f)
-                nextDelay = 750L
+                nextDelay = 850L
             }
 
             "back" -> {
                 service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-                nextDelay = 750L
+                nextDelay = 850L
             }
 
             "home" -> {
                 service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
-                nextDelay = 750L
+                nextDelay = 850L
             }
 
             "wait" -> {
-                nextDelay = obj.optLong("ms", 1500L).coerceIn(600L, 4000L)
+                nextDelay = obj.optLong("ms", 1500L).coerceIn(700L, 4000L)
             }
 
             else -> {
-                nextDelay = 800L
+                nextDelay = 950L
             }
         }
 
@@ -512,107 +502,6 @@ CRITICAL RULES:
             sb.append("[${e.id}] (${e.role}) \"${e.label}\" @(${e.bounds.centerX()},${e.bounds.centerY()})\n")
         }
         return sb.toString()
-    }
-
-    private fun showStatusPill(status: String) {
-        val ctx = appCtx ?: return
-        handler.post {
-            if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(ctx)) {
-                Toast.makeText(ctx, "Nabo: $status", Toast.LENGTH_SHORT).show()
-                return@post
-            }
-            if (pillView != null) {
-                pillText?.text = "🧠 $status"
-                return@post
-            }
-            try {
-                val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-                pillWm = wm
-                val d = ctx.resources.displayMetrics.density
-                fun dp(v: Int) = (v * d).toInt()
-
-                val box = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(12), dp(7), dp(8), dp(7))
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(22).toFloat()
-                        setColor(Color.parseColor("#E6111827"))
-                        setStroke(dp(1), Color.parseColor("#38BDF8"))
-                    }
-                }
-
-                val tv = TextView(ctx).apply {
-                    text = "🧠 $status"
-                    textSize = 12.5f
-                    setTextColor(Color.WHITE)
-                    maxLines = 1
-                }
-                pillText = tv
-                box.addView(tv)
-
-                val stopBtn = TextView(ctx).apply {
-                    text = "✕ STOP"
-                    textSize = 11.5f
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(Color.WHITE)
-                    setPadding(dp(9), dp(4), dp(9), dp(4))
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(14).toFloat()
-                        setColor(Color.parseColor("#DC2626"))
-                    }
-                    setOnClickListener { stop("Stopped by user") }
-                }
-                box.addView(
-                    stopBtn,
-                    LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { setMargins(dp(10), 0, 0, 0) }
-                )
-
-                val type = if (Build.VERSION.SDK_INT >= 26) {
-                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                } else {
-                    @Suppress("DEPRECATION")
-                    WindowManager.LayoutParams.TYPE_PHONE
-                }
-                val lp = WindowManager.LayoutParams(
-                    WindowManager.LayoutParams.WRAP_CONTENT,
-                    WindowManager.LayoutParams.WRAP_CONTENT,
-                    type,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                    PixelFormat.TRANSLUCENT
-                ).apply {
-                    gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                    y = dp(34)
-                }
-                wm.addView(box, lp)
-                pillView = box
-            } catch (_: Exception) {
-                Toast.makeText(ctx, "Nabo: $status", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-
-    private fun updateStatusPill(status: String) {
-        handler.post {
-            if (pillText != null) {
-                pillText?.text = "🧠 $status"
-            } else {
-                showStatusPill(status)
-            }
-        }
-    }
-
-    private fun removeStatusPill() {
-        handler.post {
-            try {
-                pillView?.let { pillWm?.removeView(it) }
-            } catch (_: Exception) {}
-            pillView = null
-            pillText = null
-        }
     }
 
     private fun clickOrTap(service: AccessibilityService, node: AccessibilityNodeInfo, bounds: Rect) {
