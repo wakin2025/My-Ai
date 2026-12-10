@@ -60,12 +60,15 @@ import kotlin.concurrent.thread
 class MainActivity : Activity() {
 
     private val MODELS = listOf(
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
         "gemini-3.5-flash-lite",
         "gemini-3.8-flash",
         "gemini-3.1-flash-lite"
     )
 
     private val THINK_MODELS = listOf(
+        "gemini-2.5-flash",
         "gemini-3.8-flash",
         "gemini-3.5-flash-lite",
         "gemini-3.1-flash-lite"
@@ -144,7 +147,7 @@ class MainActivity : Activity() {
             "User jodi incoming call dhorbe ba katbe bole ('call kete dao', 'reject koro', 'call dhoro', 'answer call'), tahole control_call call koro. " +
             "User jodi screen-e ki ache jante chay ar screen context khali thake, tahole read_screen call koro. " +
             "User jodi current screen-e kono kaj korte bole, tahole screen_action call koro: " +
-            "- Any Nth video/message click (e.g. 2nd, 5th, 100th video/message): action='click_nth', index=N (supports 1 to 500 with auto-scroll!). " +
+            "- Any Nth video/message click (e.g. 1st, 2nd, 5th, 100th video/message): action='click_nth', index=N (supports 1 to 500 with auto-scroll!). " +
             "- Open search bar OR submit search if already typed: action='smart_search'. " +
             "- Open a person's chat inside currently open WhatsApp/Instagram/Messenger (e.g. 'liman er chat khulo'): action='open_chat', text='liman'. " +
             "- Open chat AND type message without sending (e.g. 'liman er chat e lekho ami khaisi'): action='chat_and_type', text='liman', extra='আমি খাইছি'. " +
@@ -171,7 +174,7 @@ class MainActivity : Activity() {
             "Google Drive-e file khujte open_drive, ar Google Maps-e rasta ba jayga dekhte maps_navigate call koro. " +
             "play_song call korar shomoy user jei gaan-er kotha boleche OBOSHOI exact corrected gaan-er naam-tai song parameter-e dibe. " +
             "Voice-to-text/typo correction examples: 'মোহ' / 'মোহো' / 'moh' / 'more' -> 'Moho', " +
-            "'প্লেট' / 'plate' -> 'PLAYit', 'চলো' -> 'Choo Lo', 'কে ছাড়িয়া' -> 'Kesariya', 'agoge tum kabi' -> 'Aaoge Tum Kabhi'."
+            "'প্লেট' / 'plate' -> 'PLAYit', 'চলো' -> 'Choo Lo', 'কে ছাড়িয়া' -> 'Kesariya', 'agoge tum kabi' -> 'Aaoge Tum Kabhi', 'হাম নাবা' -> 'Humnava Mere'."
     }
 
     private lateinit var bgImageView: ImageView
@@ -2306,6 +2309,11 @@ class MainActivity : Activity() {
                 else {
                     val note = AppHelper.playSong(this, listOf(appName, alt), song)
                     wakeMode = false; continuousMode = false
+                    if (isAccessibilityOn()) {
+                        runOnUiThread {
+                            NaboAgent.start(this, "Click and play the matching video for '$song' on the current screen, and skip any ads")
+                        }
+                    }
                     Pair("", note)
                 }
             }
