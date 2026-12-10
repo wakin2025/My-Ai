@@ -114,10 +114,10 @@ object SpeakerStore {
 }
 
 object VoskFiles {
-    const val MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
+    const val MODEL_URL = "[https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip](https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip)"
     const val MODEL_DIR = "vosk-model-small-en-us-0.15"
 
-    const val SPK_URL = "https://alphacephei.com/vosk/models/vosk-model-spk-0.4.zip"
+    const val SPK_URL = "[https://alphacephei.com/vosk/models/vosk-model-spk-0.4.zip](https://alphacephei.com/vosk/models/vosk-model-spk-0.4.zip)"
     const val SPK_DIR = "vosk-model-spk-0.4"
 
     fun ensureMainModel(ctx: Context, onStatus: (String) -> Unit): File {
@@ -746,7 +746,7 @@ class WakeService : Service() {
             if (converted.isEmpty()) {
                 try {
                     val q = URLEncoder.encode(clean, "UTF-8")
-                    val url = URL("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=$targetLang&dt=t&q=$q")
+                    val url = URL("[https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=$targetLang&dt=t&q=$q](https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=$targetLang&dt=t&q=$q)")
                     val conn = url.openConnection() as HttpURLConnection
                     conn.setRequestProperty("User-Agent", "Mozilla/5.0")
                     conn.connectTimeout = 6000
@@ -820,6 +820,7 @@ Infer the user's TRUE intent and return ONLY a single compact JSON object (no ma
 6. Incoming call: {"action":"call_action","type":"answer|reject"}
 7. Sleep/stop mic: {"action":"stop_mic"}
 8. Short conversational reply (if user just asked a question or chatted): {"action":"reply","text":"short 1-line reply in user's exact language"}
+9. Complex multi-step autonomous task on phone (think & complete until done, skip ads, go back if needed): {"action":"autonomous_task","goal":"clear full goal"}
 """.trimIndent()
 
                 val body = JSONObject().put(
@@ -853,9 +854,17 @@ Infer the user's TRUE intent and return ONLY a single compact JSON object (no ma
                 var enteredMedia = false
                 when (act) {
                     "stop_mic" -> {
+                        NaboAgent.stop("User stopped")
                         logToChat("note", "Background mic stopped")
                         exitBgActiveMode(silent = false)
                         return@post
+                    }
+                    "autonomous_task" -> {
+                        val goal = obj.optString("goal", raw).trim()
+                        if (goal.isNotEmpty() && !warnNeedAccessibility()) {
+                            NaboAgent.start(this, goal)
+                            enteredMedia = true
+                        }
                     }
                     "open_app" -> {
                         val app = obj.optString("app", "")
@@ -930,6 +939,7 @@ Infer the user's TRUE intent and return ONLY a single compact JSON object (no ma
         // ১) ঘুম / বন্ধ / থামো / চুপ
         val stopWords = listOf("ঘুমাও", "বন্ধ হও", "বন্ধ করো", "থামো", "চুপ করো", "ghumao", "gumaow", "bondho", "thamo", "stop", "सो जाओ", "बंद करो", "चुप रहो")
         if (stopWords.any { low.contains(it) }) {
+            NaboAgent.stop("User stopped")
             logToChat("note", "Background mic stopped")
             exitBgActiveMode(silent = false)
             return
@@ -1010,7 +1020,7 @@ Infer the user's TRUE intent and return ONLY a single compact JSON object (no ma
                 val reqLang = detectRequestedLang(low)
                 convertTextToLang(msgRaw, reqLang) { converted ->
                     ScreenActionHelper.arm("chat_and_type", person, 1, converted)
-                    logToChat("note", "Chat ($person) type:$converted")
+                    logToChat("note", "Chat ($person) type: $converted")
                     onDone(false)
                 }
             } else onDone(false)
@@ -1155,7 +1165,7 @@ Infer the user's TRUE intent and return ONLY a single compact JSON object (no ma
             return
         }
 
-        // ১৪) বাকি সবকিছু (ভুল বানান, হিন্দি, ইংলিশ, যেকোনো অ্যাপ খোলা বা জটিল কথা) স্মার্ট AI নিজে বুঝে কাজ করবে!
+        // ১৪) বাকি সবকিছু (ভুল বানান, হিন্দি, ইংলিশ, যেকোনো অ্যাপ খোলা বা জটিল টাস্ক) স্মার্ট AI নিজে বুঝে কাজ করবে!
         resolveBgCommandWithAi(raw, onDone)
     }
 
