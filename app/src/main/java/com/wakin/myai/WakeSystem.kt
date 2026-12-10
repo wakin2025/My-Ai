@@ -40,6 +40,8 @@ import org.vosk.android.SpeechService
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.zip.ZipInputStream
 import kotlin.concurrent.thread
@@ -658,9 +660,13 @@ class WakeService : Service() {
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
 
+        // মাল্টি-ল্যাঙ্গুয়েজ হিন্ট (Bangla + English + Hindi)
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-BD")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "bn-BD")
+            putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", arrayOf("en-US", "hi-IN", "bn-BD"))
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 18000L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 18000L)
@@ -670,7 +676,75 @@ class WakeService : Service() {
         r.startListening(intent)
     }
 
-    // সব কমান্ড সরাসরি AI ব্রেনে যাবে — ব্যাকআপ মডেলসহ
+    // অফলাইন ফাস্ট কমান্ড: নেট ছাড়াই ০ সেকেন্ডে টর্চ, ভলিউম, অ্যালার্ম, ব্যাটারি, সময় কাজ করবে
+    private fun tryOfflineFastCommand(raw: String, low: String): Boolean {
+        // ১) বাজতে থাকা অ্যালার্ম বন্ধ
+        if (RingService.running && (low.contains("অ্যালার্ম") || low.contains("alarm") || low.contains("বন্ধ") || low.contains("stop"))) {
+            Alarms.stopRinging(this)
+            logToChat("note", "Alarm stopped (Offline)")
+            return true
+        }
+
+        // ২) সময় জানা
+        val timeKeywords = listOf("কয়টা বাজে", "কয়টা বাজে", "সময় কত", "সময় কত", "koita baje", "koyta baje", "what time", "kitna baje", "कितने बजे")
+        if (timeKeywords.any { low.contains(it) }) {
+            val nowTime = SimpleDateFormat("hh:mm a", Locale.ENGLISH).format(Date())
+            val msg = "এখন সময় $nowTime।"
+            logToChat("ai", msg)
+            speakBg(msg)
+            return true
+        }
+
+        // ৩) টর্চ / ফ্ল্যাশলাইট
+        val wantsTorch = low.contains("টর্চ") || low.contains("ফ্ল্যাশ") || low.contains("লাইট") || low.contains("torch") || low.contains("flashlight")
+        if (wantsTorch) {
+            val turnOff = low.contains("বন্ধ") || low.contains("অফ") || low.contains("নেভা") || low.contains("off") || low.contains("bondho")
+            val turnOn = low.contains("জ্বালা") || low.contains("অন") || low.contains("চালু") || low.contains("on") || low.contains("chalu") || low.contains("jalao")
+            if (turnOff || turnOn) {
+                val on = !turnOff
+                if (PhoneControl.setTorch(this, on)) {
+                    logToChat("note", if (on) "Torch ON (Offline)" else "Torch OFF (Offline)")
+                    return true
+                }
+            }
+        }
+
+        // ৪) ভলিউম কন্ট্রোল
+        if (low.contains("ভলিউম") || low.contains("সাউন্ড") || low.contains("আওয়াজ") || low.contains("আওয়াজ") || low.contains("volume") || low.contains("sound")) {
+            val act = when {
+                low.contains("মিউট") || low.contains("mute") || low.contains("বন্ধ") -> "mute"
+                low.contains("কমা") || low.contains("কম") || low.contains("down") || low.contains("low") || low.contains("komao") -> "down"
+                low.contains("বাড়া") || low.contains("বাড়া") || low.contains("বেশি") || low.contains("up") || low.contains("high") || low.contains("barao") -> "up"
+                else -> ""
+            }
+            if (act.isNotEmpty()) {
+                PhoneControl.changeVolume(this, act)
+                logToChat("note", "Volume $act (Offline)")
+                return true
+            }
+        }
+
+        // ৫) ব্যাটারি চেক
+        if (low.contains("ব্যাটারি") || low.contains("চার্জ") || low.contains("battery") || low.contains("charge")) {
+            val info = DeviceStatusHelper.getBatteryInfo(this)
+            logToChat("ai", info)
+            speakBg(info)
+            return true
+        }
+
+        // ৬) OfflineCommandHelper (ফোনের বাকি অফলাইন কমান্ড)
+        val offline = try { OfflineCommandHelper.tryHandle(this, raw) } catch (_: Exception) { null }
+        if (offline != null) {
+            if (offline.reply.isNotEmpty()) logToChat("ai", offline.reply)
+            if (offline.note.isNotEmpty()) logToChat("note", offline.note)
+            if (!offline.silent && offline.reply.isNotEmpty()) speakBg(offline.reply)
+            return true
+        }
+
+        return false
+    }
+
+    // সব অনলাইন/স্মার্ট কমান্ড সরাসরি AI ব্রেনে যাবে — ব্যাকআপ মডেলসহ
     private fun resolveBgCommandWithAi(raw: String, onDone: (Boolean) -> Unit) {
         val key = getSharedPreferences("myai", Context.MODE_PRIVATE).getString("key", "")?.trim() ?: ""
         if (key.isEmpty()) {
@@ -682,7 +756,7 @@ class WakeService : Service() {
             var json: JSONObject? = null
             val prompt = """
 You are Nabo's intelligent brain.
-IMPORTANT: The phone's speech-to-text is set to Bangla (bn-BD), so when the user speaks Hindi, English, Hinglish, or Banglish, it often gets transcribed phonetically in Bangla script with errors!
+IMPORTANT: The phone's speech-to-text may transcribe Hindi, English, Hinglish, or Banglish phonetically in Bangla script with errors!
 Examples:
 - "ইউটিউবে হাম নাবা মেরে এই গানটা প্লে করো" -> User wants to play the Hindi song "Humnava Mere" on YouTube!
 - "ইউটিউবে চলো গানটা প্লে করো" -> User wants to play "Choo Lo" on YouTube!
@@ -818,6 +892,7 @@ Understand the user's TRUE intent and language, fix any phonetic/STT errors, and
         updateNotification("Shunechi: $raw")
         logToChat("user", raw)
 
+        // ১) থামানো/ঘুমানো
         val stopWords = listOf("ঘুমাও", "বন্ধ হও", "বন্ধ করো", "থামো", "চুপ করো", "ghumao", "gumaow", "bondho", "thamo", "stop", "सो जाओ", "बंद करो", "चुप रहो")
         if (stopWords.any { low.contains(it) }) {
             NaboAgent.stop("User stopped")
@@ -826,6 +901,13 @@ Understand the user's TRUE intent and language, fix any phonetic/STT errors, and
             return
         }
 
+        // ২) অফলাইন ফাস্ট কমান্ড (০ সেকেন্ডে কাজ করবে)
+        if (tryOfflineFastCommand(raw, low)) {
+            onDone(false)
+            return
+        }
+
+        // ৩) বাকি সবকিছু AI ব্রেন + NaboAgent
         resolveBgCommandWithAi(raw, onDone)
     }
 
