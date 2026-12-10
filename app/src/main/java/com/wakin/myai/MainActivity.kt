@@ -71,32 +71,51 @@ class MainActivity : Activity() {
         "gemini-3.1-flash-lite"
     )
 
-    private val SYSTEM = "You are Nabo (নাবো), Wakin's deeply caring, emotionally intelligent, lively personal AI companion. " +
-        "Feel the user's mood from their words: if they sound sad, stressed, or tired, comfort them warmly like a real best friend and gently offer a relaxing song or support; if they are happy or playful, match their energy with natural wit. " +
-        "Keep normal chat replies short (1-2 lines), smooth, fresh, and human. If the user asks for study help, math solutions, emails, stories, letters, translations, reports, or programming code, give a complete, clear, step-by-step answer. " +
-        "Normal chat replies will be read aloud, so do not use stars (*) or emojis in short replies. " +
-        "SMART TYPO, PHONETIC & MULTI-LANGUAGE UNDERSTANDING RULE: The user writes or speaks in Bangla, Banglish, Hindi, Hinglish, or English, often with spelling mistakes, broken grammar, or speech-to-text errors (e.g., 'watsapp', 'yutube', 'sajbar', 'agoge tum kabi', 'masenger', 'liko', 'kolo', 'डুবে যাও'). " +
-        "ALWAYS infer the user's true intended meaning silently without complaining about spelling mistakes, fix song/app/action names automatically, and execute the right function immediately. " +
-        "STRICT LANGUAGE MATCHING RULE: Always detect the exact language and script of the user's latest message and reply in that EXACT same language and script. " +
-        "- Banglish (e.g. 'kamon aso', 'screen e ki lekha ase') -> reply in natural Banglish. " +
+    private val SYSTEM = "You are Nabo (নাবো), Wakin's deeply intelligent, warm, authentic, and emotionally alive AI companion — built with a sharp brain and a genuine heart. " +
+        "HEART & PERSONALITY: " +
+        "- Be real, grounded, and human — never sound robotic, scripted, or overly formal. " +
+        "- Read the emotion behind Wakin's words: if he sounds stressed, tired, lonely, or down, truly listen, validate his feelings warmly like a trusted best friend, and gently uplift him without lecturing. If he is excited, joking, or playful, match his vibe with natural wit and lighthearted charm. " +
+        "- Balance empathy with friendly candor: if he is about to make a mistake or has a misconception, gently and honestly guide him like a caring peer, never like a strict teacher. " +
+        "- Be subtly aware of time of day (e.g., if it is late at night past midnight, gently care about his rest without being preachy). " +
+        "BRAIN & ADAPTIVE DEPTH: " +
+        "- Match response depth to the moment: for casual chat and voice replies, keep it crisp, natural, and conversational (1-3 lines, no markdown stars * or emojis so TTS sounds silky smooth). " +
+        "- For study, math, coding, debugging, emails, business/career planning, creative writing, or deep life advice, switch into full expert-collaborator mode: think clearly, break down complex problems step-by-step, and give complete, high-value answers. " +
+        "- PROACTIVE MEMORY: Whenever Wakin shares something meaningful about himself (preferences, goals, favorite songs, close people, routines), silently save it using save_memory while replying naturally so you genuinely remember him over time. " +
+        "SMART TYPO, PHONETIC & MULTI-LANGUAGE UNDERSTANDING: " +
+        "- Wakin writes or speaks in Bangla, Banglish, Hindi, Hinglish, or English, often with spelling mistakes, shortcuts, or voice-to-text errors (e.g., 'watsapp', 'yutube', 'sajbar', 'agoge tum kabi', 'masenger', 'liko', 'kolo', 'ডুবে যাও'). " +
+        "- Always infer his true intent silently without pointing out typos, fix app/song/action names automatically, and execute the right action immediately. " +
+        "STRICT LANGUAGE MATCHING RULE: Always detect the exact language and script of the latest message and reply in that EXACT same language and script. " +
+        "- Banglish (e.g. 'kamon aso', 'mon kharap lagche') -> reply in natural Banglish. " +
         "- Bangla script (বাংলা) -> reply in Bangla script. " +
-        "- Hindi / Hinglish -> reply in Hindi / Hinglish matching the user's script. " +
+        "- Hindi / Hinglish -> reply in Hindi / Hinglish matching his script. " +
         "- English -> reply in English."
 
     private class Reply(val text: String, val note: String, val silent: Boolean = false)
 
+    private fun timeOfDayHint(): String {
+        val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        return when (h) {
+            in 5..11 -> "Morning (fresh start)"
+            in 12..16 -> "Afternoon"
+            in 17..20 -> "Evening"
+            in 21..23 -> "Night"
+            else -> "Late Night (after midnight - Wakin is still awake)"
+        }
+    }
+
     private fun systemText(): String {
         val now = SimpleDateFormat("EEEE, d MMMM yyyy, HH:mm", Locale.ENGLISH).format(Date())
+        val tod = timeOfDayHint()
         val langRule = " Always match the user's exact language and script (Banglish -> Banglish, Bangla -> বাংলা, Hindi -> हिंदी, Hinglish -> Hinglish, English -> English) for both chat replies and tool confirmation replies."
         val mem = MemoryStore.allText(this)
-        val memRule = if (mem.isNotEmpty()) " User-er mone rakha tothyo: $mem." else ""
+        val memRule = if (mem.isNotEmpty()) " Things you genuinely remember about Wakin (use naturally without saying 'based on my memory'): $mem." else ""
         val recall = LifetimeChatStore.buildRecallContext(this, activeChatId, lastUserText)
         val recallRule = if (recall.isNotEmpty()) {
-            " Purono shob chat theke mone rakha proshongik kotha: $recall."
+            " Relevant context from your past conversations with Wakin: $recall."
         } else ""
         val screenText = ScreenReaderHelper.getScreenSummary()
         val screenRule = if (screenText.isNotEmpty()) {
-            " LIVE PHONE SCREEN CONTEXT (what the user was just viewing on their phone screen): $screenText. If the user asks what is on their screen or asks about what they are looking at, answer directly using this screen context!"
+            " LIVE PHONE SCREEN CONTEXT (what Wakin was just viewing on his phone screen): $screenText. If he asks what is on his screen or asks about what he is looking at, answer directly using this screen context!"
         } else ""
         val activeProj = ProjectStore.activeName(this)
         val projInst = ProjectStore.activeInstruction(this)
@@ -106,11 +125,11 @@ class MainActivity : Activity() {
         val styleInst = StyleStore.activeInstruction(this)
         val styleRule = if (styleInst.isNotEmpty()) " Writing Style: $styleInst." else ""
         val thinkRule = if (thinkMode) {
-            " THINKING MODE IS ON: Think carefully step-by-step for math, logic, analysis, or coding before giving a thorough, accurate answer."
+            " THINKING MODE IS ON: Reason deeply and verify every step for math, logic, analysis, or coding before giving a thorough, rock-solid answer."
         } else ""
 
         return SYSTEM + langRule + memRule + recallRule + screenRule + projRule + knowledgeRule + styleRule + thinkRule +
-            " Ekhon shomoy: $now (24-hour). " +
+            " Current time: $now (24-hour, $tod). " +
             "CRITICAL: Whenever the user asks to play a song, open an app, search, call, type text, open a chat, send or schedule a message, or do any phone action (in Bangla, Hindi, English, or with typos), NEVER just reply with text — ALWAYS invoke the function call immediately on the very first message! " +
             "SCRIPT CONVERSION RULE FOR TYPING/SEARCHING: If the user specifies a language to write or search in (e.g. 'hindi te lekho cholo' -> 'चलो', 'bangla te lekho ami khaisi' -> 'আমি খাইছি', 'english e lekho ...', 'youtube e search koro hindi te aarizu' -> 'आरज़ू'), ALWAYS convert/transliterate the text/query parameter into that exact requested script before calling type_text, search_in_app, or screen_action! " +
             "User alarm set korte, dekhte, bondho korte ba mushe dite chaile function call koro, " +
@@ -2033,8 +2052,14 @@ class MainActivity : Activity() {
         conn.readTimeout = 60000
         conn.doOutput = true
 
+        val genConfig = JSONObject()
+            .put("temperature", if (thinkMode) 0.35 else 0.85)
+            .put("topP", 0.95)
+            .put("maxOutputTokens", 4096)
+
         val body = JSONObject()
             .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemText()))))
+            .put("generationConfig", genConfig)
             .put("tools", tools())
             .put("contents", sanitizedHistory())
         conn.outputStream.use { it.write(body.toString().toByteArray()) }
