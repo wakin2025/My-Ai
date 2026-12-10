@@ -131,6 +131,7 @@ class MainActivity : Activity() {
         return SYSTEM + langRule + memRule + recallRule + screenRule + projRule + knowledgeRule + styleRule + thinkRule +
             " Current time: $now (24-hour, $tod). " +
             "CRITICAL: Whenever the user asks to play a song, open an app, search, call, type text, open a chat, send or schedule a message, or do any phone action (in Bangla, Hindi, English, or with typos), NEVER just reply with text — ALWAYS invoke the function call immediately on the very first message! " +
+            "AUTONOMOUS AGENT RULE: For ANY multi-step or complex phone task (like playing a song on YouTube and skipping ads/popups, navigating inside settings, finding and clicking something across screens, or when the user asks you to think and finish a task on your own), call run_autonomous_task with the full clear goal! " +
             "SCRIPT CONVERSION RULE FOR TYPING/SEARCHING: If the user specifies a language to write or search in (e.g. 'hindi te lekho cholo' -> 'चलो', 'bangla te lekho ami khaisi' -> 'আমি খাইছি', 'english e lekho ...', 'youtube e search koro hindi te aarizu' -> 'आरज़ू'), ALWAYS convert/transliterate the text/query parameter into that exact requested script before calling type_text, search_in_app, or screen_action! " +
             "User alarm set korte, dekhte, bondho korte ba mushe dite chaile function call koro, " +
             "nijer theke bole dio na je kaj hoye geche. Shomoy shob shomoy 24-hour e dao " +
@@ -1914,6 +1915,7 @@ class MainActivity : Activity() {
         val lower = text.lowercase(Locale.ROOT)
         val stopWords = listOf("বন্ধ করো", "চুপ করো", "ঘুমাও", "থামো", "bondho koro", "chup koro", "ghumao", "stop listening", "bye", "सो जाओ", "बंद करो")
         if (continuousMode && stopWords.any { lower == it || lower.startsWith(it) }) {
+            NaboAgent.stop("User stopped")
             input.setText("")
             addMessage("user", text)
             addMessage("ai", "ঠিক আছে, আবার ডাকলে আসবো।")
@@ -2093,7 +2095,8 @@ class MainActivity : Activity() {
                         "type_text", "make_call", "toggle_torch", "set_volume",
                         "add_calendar_event", "compose_email", "maps_navigate", "open_drive",
                         "send_whatsapp_now", "send_sms_now", "send_social_message",
-                        "look_with_camera", "control_call", "screen_action"
+                        "look_with_camera", "control_call", "screen_action",
+                        "run_autonomous_task"
                     ) && r.second.isNotEmpty()
                 ) {
                     silent = true
@@ -2118,6 +2121,20 @@ class MainActivity : Activity() {
         val reply = a.optString("reply", "ঠিক আছে।")
         val label = a.optString("label", "Alarm").ifBlank { "Alarm" }
         return when (name) {
+            "run_autonomous_task" -> {
+                val goal = a.optString("goal", lastUserText).trim()
+                if (!isAccessibilityOn()) {
+                    runOnUiThread { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                    Pair("নিজে থেকে কাজটা করতে আগে অ্যাক্সেসিবিলিটি চালু করো।", "Enable Accessibility")
+                } else {
+                    wakeMode = false; continuousMode = false
+                    runOnUiThread {
+                        moveTaskToBack(true)
+                        NaboAgent.start(this, goal)
+                    }
+                    Pair("", "Autonomous Agent: $goal")
+                }
+            }
             "read_screen" -> {
                 val s = ScreenReaderHelper.getScreenSummary()
                 if (!isAccessibilityOn()) {
@@ -2534,6 +2551,7 @@ class MainActivity : Activity() {
         val textP = JSONObject().put("type", "STRING").put("description", "Text to type (converted to requested script if user asked for Hindi/Bangla/English)")
 
         val decls = JSONArray()
+            .put(fn("run_autonomous_task", "Think step-by-step and autonomously complete any multi-step task on the phone (handles popups, ads, scrolling, clicking, back navigation until done)", JSONObject().put("goal", JSONObject().put("type", "STRING").put("description", "Clear description of the full task to complete")).put("reply", reply), listOf("goal", "reply")))
             .put(fn("read_screen", "Read what is currently on the user's phone screen", JSONObject().put("reply", reply), listOf("reply")))
             .put(fn("look_with_camera", "Open camera so Nabo can see the user or object and give feedback", JSONObject().put("question", JSONObject().put("type", "STRING").put("description", "What the user wants Nabo to look at")).put("reply", reply), listOf("question", "reply")))
             .put(fn("control_call", "Answer or reject an incoming phone call", JSONObject().put("action", JSONObject().put("type", "STRING").put("description", "answer or reject")).put("reply", reply), listOf("action", "reply")))
