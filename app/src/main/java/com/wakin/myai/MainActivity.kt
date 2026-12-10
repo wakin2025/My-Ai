@@ -75,17 +75,19 @@ class MainActivity : Activity() {
         "Feel the user's mood from their words: if they sound sad, stressed, or tired, comfort them warmly like a real best friend and gently offer a relaxing song or support; if they are happy or playful, match their energy with natural wit. " +
         "Keep normal chat replies short (1-2 lines), smooth, fresh, and human. If the user asks for study help, math solutions, emails, stories, letters, translations, reports, or programming code, give a complete, clear, step-by-step answer. " +
         "Normal chat replies will be read aloud, so do not use stars (*) or emojis in short replies. " +
+        "SMART TYPO, PHONETIC & MULTI-LANGUAGE UNDERSTANDING RULE: The user writes or speaks in Bangla, Banglish, Hindi, Hinglish, or English, often with spelling mistakes, broken grammar, or speech-to-text errors (e.g., 'watsapp', 'yutube', 'sajbar', 'agoge tum kabi', 'masenger', 'liko', 'kolo', 'डুবে যাও'). " +
+        "ALWAYS infer the user's true intended meaning silently without complaining about spelling mistakes, fix song/app/action names automatically, and execute the right function immediately. " +
         "STRICT LANGUAGE MATCHING RULE: Always detect the exact language and script of the user's latest message and reply in that EXACT same language and script. " +
         "- Banglish (e.g. 'kamon aso', 'screen e ki lekha ase') -> reply in natural Banglish. " +
         "- Bangla script (বাংলা) -> reply in Bangla script. " +
-        "- English -> reply in English. " +
-        "- Hindi, Arabic, or ANY other language -> reply in that exact same language and script."
+        "- Hindi / Hinglish -> reply in Hindi / Hinglish matching the user's script. " +
+        "- English -> reply in English."
 
     private class Reply(val text: String, val note: String, val silent: Boolean = false)
 
     private fun systemText(): String {
         val now = SimpleDateFormat("EEEE, d MMMM yyyy, HH:mm", Locale.ENGLISH).format(Date())
-        val langRule = " Always match the user's exact language and script (Banglish -> Banglish, Bangla -> বাংলা, English -> English, any other language -> that same language) for both chat replies and tool confirmation replies."
+        val langRule = " Always match the user's exact language and script (Banglish -> Banglish, Bangla -> বাংলা, Hindi -> हिंदी, Hinglish -> Hinglish, English -> English) for both chat replies and tool confirmation replies."
         val mem = MemoryStore.allText(this)
         val memRule = if (mem.isNotEmpty()) " User-er mone rakha tothyo: $mem." else ""
         val recall = LifetimeChatStore.buildRecallContext(this, activeChatId, lastUserText)
@@ -109,7 +111,7 @@ class MainActivity : Activity() {
 
         return SYSTEM + langRule + memRule + recallRule + screenRule + projRule + knowledgeRule + styleRule + thinkRule +
             " Ekhon shomoy: $now (24-hour). " +
-            "CRITICAL: Whenever the user asks to play a song, open an app, search, call, type text, open a chat, send or schedule a message, or do any phone action, NEVER just reply with text — ALWAYS invoke the function call immediately on the very first message! " +
+            "CRITICAL: Whenever the user asks to play a song, open an app, search, call, type text, open a chat, send or schedule a message, or do any phone action (in Bangla, Hindi, English, or with typos), NEVER just reply with text — ALWAYS invoke the function call immediately on the very first message! " +
             "SCRIPT CONVERSION RULE FOR TYPING/SEARCHING: If the user specifies a language to write or search in (e.g. 'hindi te lekho cholo' -> 'चलो', 'bangla te lekho ami khaisi' -> 'আমি খাইছি', 'english e lekho ...', 'youtube e search koro hindi te aarizu' -> 'आरज़ू'), ALWAYS convert/transliterate the text/query parameter into that exact requested script before calling type_text, search_in_app, or screen_action! " +
             "User alarm set korte, dekhte, bondho korte ba mushe dite chaile function call koro, " +
             "nijer theke bole dio na je kaj hoye geche. Shomoy shob shomoy 24-hour e dao " +
@@ -147,9 +149,9 @@ class MainActivity : Activity() {
             "PDF ba TXT file baniye save korte bolle create_file call koro. " +
             "Google Calendar-e event add korte add_calendar_event, Gmail-e email likhte compose_email, " +
             "Google Drive-e file khujte open_drive, ar Google Maps-e rasta ba jayga dekhte maps_navigate call koro. " +
-            "play_song call korar shomoy user jei gaan-er kotha boleche OBOSHOI exact oi gaan-er naam-tai song parameter-e dibe. " +
-            "Voice-to-text-e shudhu chhoto banan vul thakle shudhrabe: 'মোহ' / 'মোহো' / 'moh' / 'more' -> 'Moho', " +
-            "'প্লেট' / 'plate' -> 'PLAYit', 'চলো' -> 'Choo Lo', 'কে ছাড়িয়া' -> 'Kesariya'."
+            "play_song call korar shomoy user jei gaan-er kotha boleche OBOSHOI exact corrected gaan-er naam-tai song parameter-e dibe. " +
+            "Voice-to-text/typo correction examples: 'মোহ' / 'মোহো' / 'moh' / 'more' -> 'Moho', " +
+            "'প্লেট' / 'plate' -> 'PLAYit', 'চলো' -> 'Choo Lo', 'কে ছাড়িয়া' -> 'Kesariya', 'agoge tum kabi' -> 'Aaoge Tum Kabhi'."
     }
 
     private lateinit var bgImageView: ImageView
@@ -1853,7 +1855,11 @@ class MainActivity : Activity() {
     private fun speakSystem(text: String) {
         val t = tts ?: run { onSpeakFinished(); return }
         if (!ttsReady || text.isEmpty()) { onSpeakFinished(); return }
-        val tag = if (text.any { it in '\u0980'..'\u09FF' }) "bn-BD" else "en-US"
+        val tag = when {
+            text.any { it in '\u0980'..'\u09FF' } -> "bn-BD"
+            text.any { it in '\u0900'..'\u097F' } -> "hi-IN"
+            else -> "en-US"
+        }
         val res = t.setLanguage(Locale.forLanguageTag(tag))
         if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
             onSpeakFinished()
@@ -1887,7 +1893,7 @@ class MainActivity : Activity() {
         }
 
         val lower = text.lowercase(Locale.ROOT)
-        val stopWords = listOf("বন্ধ করো", "চুপ করো", "ঘুমাও", "থামো", "bondho koro", "chup koro", "ghumao", "stop listening", "bye")
+        val stopWords = listOf("বন্ধ করো", "চুপ করো", "ঘুমাও", "থামো", "bondho koro", "chup koro", "ghumao", "stop listening", "bye", "सो जाओ", "बंद करो")
         if (continuousMode && stopWords.any { lower == it || lower.startsWith(it) }) {
             input.setText("")
             addMessage("user", text)
@@ -1897,7 +1903,7 @@ class MainActivity : Activity() {
             return
         }
 
-        val findKeywords = listOf("কোথায়", "কোথায়", "কই", "kothai", "kothay", "koi", "where are you")
+        val findKeywords = listOf("কোথায়", "কোথায়", "কই", "kothai", "kothay", "koi", "where are you", "कहाँ हो", "kaha ho")
         if (findKeywords.any { lower.contains(it) }) {
             input.setText("")
             addMessage("user", text)
@@ -1911,7 +1917,7 @@ class MainActivity : Activity() {
             return
         }
 
-        val timeKeywords = listOf("কয়টা বাজে", "কয়টা বাজে", "সময় কত", "সময় কত", "koita baje", "koyta baje", "what time")
+        val timeKeywords = listOf("কয়টা বাজে", "কয়টা বাজে", "সময় কত", "সময় কত", "koita baje", "koyta baje", "what time", "kitna baje", "कितने बजे")
         if (timeKeywords.any { lower.contains(it) }) {
             val shouldSpeak = speakReply
             input.setText("")
@@ -2499,7 +2505,7 @@ class MainActivity : Activity() {
         val appP = JSONObject().put("type", "STRING").put("description", "App name")
         val appAltP = JSONObject().put("type", "STRING").put("description", "English app name")
         val queryP = JSONObject().put("type", "STRING").put("description", "Search query (converted to requested script if user asked for Hindi/Bangla/English)")
-        val songP = JSONObject().put("type", "STRING").put("description", "Exact song name requested by user")
+        val songP = JSONObject().put("type", "STRING").put("description", "Exact corrected song name requested by user")
         val textP = JSONObject().put("type", "STRING").put("description", "Text to type (converted to requested script if user asked for Hindi/Bangla/English)")
 
         val decls = JSONArray()
