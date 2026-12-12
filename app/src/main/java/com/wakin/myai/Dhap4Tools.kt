@@ -10,14 +10,8 @@ import java.net.URL
 // 1. Deep Research (Web Search + Full Structured Report)
 // ---------------------------------------------------------------
 object DeepResearchHelper {
-    private val RESEARCH_MODELS = listOf(
-        "gemini-2.5-flash",
-        "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite"
-    )
-
-    fun research(key: String, topic: String): String {
-        for (model in RESEARCH_MODELS) {
+    fun research(ctx: Context, key: String, topic: String): String {
+        for (model in ModelManager.getModels(ctx, think = true)) {
             try {
                 val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
                 val conn = url.openConnection() as HttpURLConnection
@@ -51,7 +45,10 @@ object DeepResearchHelper {
                     if (t.isNotEmpty()) sb.append(t).append("\n")
                 }
                 val ans = sb.toString().trim()
-                if (ans.isNotEmpty()) return ans
+                if (ans.isNotEmpty()) {
+                    ModelManager.markWorking(ctx, model, think = true)
+                    return ans
+                }
             } catch (e: Exception) {
             }
         }
