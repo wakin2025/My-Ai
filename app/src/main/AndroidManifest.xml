@@ -10,9 +10,11 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
@@ -37,6 +39,14 @@
             </intent-filter>
         </activity>
 
+        <!-- Alarm bajar shomoy STOP button-er screen (agey manifest-e chhilo na) -->
+        <activity
+            android:name=".AlarmActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true" />
+
         <activity
             android:name=".WishActivity"
             android:exported="false"
@@ -48,7 +58,12 @@
             android:exported="false" />
 
         <receiver
-            android:name=".WishBootReceiver"
+            android:name=".AlarmReceiver"
+            android:exported="false" />
+
+        <!-- Phone restart-er por alarm ar wish abar boshay -->
+        <receiver
+            android:name=".BootReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
@@ -56,12 +71,31 @@
         </receiver>
 
         <receiver
-            android:name=".AlarmReceiver"
+            android:name=".WishBootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Phone restart-er por Nabo wake-word abar chalu kore -->
+        <receiver
+            android:name=".WakeBootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Nabo kombo hoye gele 3 minute por por abar chalu kore dey -->
+        <receiver
+            android:name=".WakeWatchdogReceiver"
             android:exported="false" />
 
         <service
             android:name=".RingService"
-            android:exported="false" />
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
 
         <service
             android:name=".WakeService"
@@ -71,6 +105,16 @@
         <service
             android:name=".FloatingBubbleService"
             android:exported="false" />
+
+        <!-- Notification porar jonno (agey manifest-e chhilo na) -->
+        <service
+            android:name=".NotifReaderService"
+            android:exported="true"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
 
         <service
             android:name=".WaSendService"
@@ -83,6 +127,6 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/wa_send_service" />
         </service>
-
     </application>
+
 </manifest>
