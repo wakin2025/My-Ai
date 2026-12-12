@@ -26,6 +26,41 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 
+// এক জায়গা থেকে সব ফাইল মডেল নেবে এবং যেটা কাজ করবে সেটা মনে রাখবে
+object ModelManager {
+    private const val PREFS = "myai"
+    private const val KEY_FAST = "working_fast_model"
+    private const val KEY_THINK = "working_think_model"
+
+    private val FAST_MODELS = listOf(
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash",
+        "gemini-3.1-flash-lite"
+    )
+
+    private val THINK_MODELS = listOf(
+        "gemini-2.5-flash",
+        "gemini-3.8-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite"
+    )
+
+    fun getModels(ctx: Context, think: Boolean = false): List<String> {
+        val base = if (think) THINK_MODELS else FAST_MODELS
+        val key = if (think) KEY_THINK else KEY_FAST
+        val saved = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(key, null)
+        if (saved.isNullOrBlank() || saved !in base) return base
+        return listOf(saved) + base.filter { it != saved }
+    }
+
+    fun markWorking(ctx: Context, model: String, think: Boolean = false) {
+        val key = if (think) KEY_THINK else KEY_FAST
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(key, model).apply()
+    }
+}
+
 object NaboAgent {
 
     private val handler = Handler(Looper.getMainLooper())
@@ -110,7 +145,6 @@ object NaboAgent {
         val currentPkg = root.packageName?.toString() ?: "unknown"
         val elements = collectInteractiveElements(root)
 
-        // ১) হাইব্রিড ফাস্ট-পাথ: Skip Ad দেখলেই ০ সেকেন্ডে কাটবে
         val fastAd = findInstantAdSkip(elements)
         if (fastAd != null) {
             clickOrTap(service, fastAd.node, fastAd.bounds)
@@ -129,7 +163,6 @@ object NaboAgent {
             return
         }
 
-        // ২) Smart Vision: বাটন কম থাকলে বা আগের ধাপে আটকালেই শুধু স্ক্রিনশট নেবে (৩ গুণ ফাস্ট)
         val interactiveCount = elements.count { it.role == "button" || it.role == "input" }
         val prevFailed = stepHistory.lastOrNull()?.startsWith("Note:") == true
         val needsVision = (interactiveCount < 4) || prevFailed
@@ -137,12 +170,12 @@ object NaboAgent {
         val runBrain: (String?) -> Unit = { b64Image ->
             if (running) {
                 thread {
-                    val decision = askBrain(apiKey, currentGoal, stepCount, uiDump, stepHistory, b64Image)
+                    val decision = askBrain(ctx, apiKey, currentGoal, stepCount, uiDump, stepHistory, b64Image)
                     handler.post {
                         if (!running) return@post
                         if (decision == null) {
                             val err = lastApiError.ifEmpty { "AI response error" }
-                            logNote("Agent Step $stepCount Error:$err")
+                            logNote("Agent Step $stepCount Error: $err")
                             if (stepCount >= 3) {
                                 stop("AI Error: $err")
                                 return@post
@@ -259,7 +292,7 @@ object NaboAgent {
     ) {
         val thought = obj.optString("thought", "").trim()
         val action = obj.optString("action", "").trim().lowercase(Locale.ROOT)
-        stepHistory.add("Step $stepCount [$action]:$thought")
+        stepHistory.add("Step $stepCount [$action]: $thought")
         if (stepHistory.size > 8) stepHistory.removeAt(0)
 
         var nextDelay = 600L
@@ -358,6 +391,7 @@ object NaboAgent {
     }
 
     private fun askBrain(
+        ctx: Context,
         apiKey: String,
         goal: String,
         step: Int,
@@ -387,14 +421,7 @@ RULES:
 {"thought":"short","action":"done","message":"short reply in user's language"}
 """.trimIndent()
 
-        // সবচেয়ে ফাস্ট flash-lite মডেল সবার আগে
-        val models = listOf(
-            "gemini-2.5-flash-lite",
-            "gemini-2.5-flash",
-            "gemini-3.5-flash-lite",
-            "gemini-3.8-flash",
-            "gemini-3.1-flash-lite"
-        )
+        val models = ModelManager.getModels(ctx, think = false)
         for (model in models) {
             try {
                 val url = URL("https", "generativelanguage.googleapis.com", "/v1beta/models/$model:generateContent")
@@ -418,8 +445,9 @@ RULES:
                     )
                 }
 
+                // maxOutputTokens 512 করা হয়েছে যাতে thinking মডেলেও JSON না কাটে
                 val body = JSONObject()
-                    .put("generationConfig", JSONObject().put("temperature", 0.1).put("maxOutputTokens", 180))
+                    .put("generationConfig", JSONObject().put("temperature", 0.1).put("maxOutputTokens", 512))
                     .put("contents", JSONArray().put(JSONObject().put("parts", parts)))
                 conn.outputStream.use { it.write(body.toString().toByteArray()) }
 
@@ -435,15 +463,16 @@ RULES:
                     val s = text.indexOf('{')
                     val e = text.lastIndexOf('}')
                     if (s >= 0 && e > s) {
+                        ModelManager.markWorking(ctx, model, think = false)
                         return JSONObject(text.substring(s, e + 1))
                     }
                     lastApiError = "Invalid JSON from $model"
                 } else {
                     val errText = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
-                    lastApiError = "HTTP $code ($model): ${errText.take(80)}"
+                    lastApiError = "HTTP $code ($model):${errText.take(80)}"
                 }
             } catch (e: Exception) {
-                lastApiError = "${e.javaClass.simpleName}: ${e.message?.take(60)}"
+                lastApiError = "${e.javaClass.simpleName}:${e.message?.take(60)}"
             }
         }
         return null
