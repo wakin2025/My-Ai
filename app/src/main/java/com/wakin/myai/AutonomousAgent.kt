@@ -48,7 +48,7 @@ object NaboAgent {
         val node: AccessibilityNodeInfo
     )
 
-    fun start(ctx: Context, goal: String, initialDelayMs: Long = 1300L) {
+    fun start(ctx: Context, goal: String, initialDelayMs: Long = 750L) {
         val cleanGoal = goal.trim()
         if (cleanGoal.isEmpty()) return
         appCtx = ctx.applicationContext
@@ -58,7 +58,7 @@ object NaboAgent {
         stepHistory.clear()
         running = true
         handler.removeCallbacksAndMessages(null)
-        showToast("Nabo Agent shuru: ${cleanGoal.take(35)}")
+        showToast("Nabo Turbo: ${cleanGoal.take(35)}")
         logNote("Agent Started: $cleanGoal")
         handler.postDelayed({ runNextStep() }, initialDelayMs)
     }
@@ -84,7 +84,6 @@ object NaboAgent {
         if (!running) return
         val ctx = appCtx ?: run { stop("No context"); return }
 
-        // স্ক্রিন অফ থাকলে অযথা API কল না করে থেমে যাবে
         if (!isScreenOn(ctx)) {
             stop("Screen off")
             return
@@ -104,19 +103,19 @@ object NaboAgent {
 
         val root = service.rootInActiveWindow
         if (root == null) {
-            handler.postDelayed({ runNextStep() }, 900L)
+            handler.postDelayed({ runNextStep() }, 550L)
             return
         }
 
         val currentPkg = root.packageName?.toString() ?: "unknown"
         val elements = collectInteractiveElements(root)
 
-        // ১) হাইব্রিড ফাস্ট-পাথ: স্ক্রিনে Skip Ad দেখলেই ০ সেকেন্ডে লোকালি কেটে দেবে
+        // ১) হাইব্রিড ফাস্ট-পাথ: Skip Ad দেখলেই ০ সেকেন্ডে কাটবে
         val fastAd = findInstantAdSkip(elements)
         if (fastAd != null) {
             clickOrTap(service, fastAd.node, fastAd.bounds)
             stepHistory.add("Step $stepCount [fast_skip_ad]: Skipped '${fastAd.label}'")
-            handler.postDelayed({ runNextStep() }, 800L)
+            handler.postDelayed({ runNextStep() }, 500L)
             return
         }
 
@@ -130,26 +129,37 @@ object NaboAgent {
             return
         }
 
-        // ২) স্ক্রিনশট ভিশন (Android 11+ এ ছবি তুলে AI-কে দেখাবে, নাহলে টেক্সট-অনলি চলবে)
-        captureCompactScreenshot(service) { b64Image ->
-            if (!running) return@captureCompactScreenshot
-            thread {
-                val decision = askBrain(apiKey, currentGoal, stepCount, uiDump, stepHistory, b64Image)
-                handler.post {
-                    if (!running) return@post
-                    if (decision == null) {
-                        val err = lastApiError.ifEmpty { "AI response error" }
-                        logNote("Agent Step $stepCount Error:$err")
-                        if (stepCount >= 3) {
-                            stop("AI Error: $err")
+        // ২) Smart Vision: বাটন কম থাকলে বা আগের ধাপে আটকালেই শুধু স্ক্রিনশট নেবে (৩ গুণ ফাস্ট)
+        val interactiveCount = elements.count { it.role == "button" || it.role == "input" }
+        val prevFailed = stepHistory.lastOrNull()?.startsWith("Note:") == true
+        val needsVision = (interactiveCount < 4) || prevFailed
+
+        val runBrain: (String?) -> Unit = { b64Image ->
+            if (running) {
+                thread {
+                    val decision = askBrain(apiKey, currentGoal, stepCount, uiDump, stepHistory, b64Image)
+                    handler.post {
+                        if (!running) return@post
+                        if (decision == null) {
+                            val err = lastApiError.ifEmpty { "AI response error" }
+                            logNote("Agent Step $stepCount Error:$err")
+                            if (stepCount >= 3) {
+                                stop("AI Error: $err")
+                                return@post
+                            }
+                            handler.postDelayed({ runNextStep() }, 900L)
                             return@post
                         }
-                        handler.postDelayed({ runNextStep() }, 1500L)
-                        return@post
+                        executeDecision(ctx, service, elements, decision)
                     }
-                    executeDecision(ctx, service, elements, decision)
                 }
             }
+        }
+
+        if (needsVision) {
+            captureCompactScreenshot(service, runBrain)
+        } else {
+            runBrain(null)
         }
     }
 
@@ -178,7 +188,7 @@ object NaboAgent {
                 onDone(null)
             }
         }
-        handler.postDelayed(timeoutTask, 1400L)
+        handler.postDelayed(timeoutTask, 1000L)
 
         try {
             service.takeScreenshot(
@@ -196,13 +206,13 @@ object NaboAgent {
                                     val soft = hwBmp.copy(Bitmap.Config.ARGB_8888, false)
                                     hwBmp.recycle()
                                     if (soft != null) {
-                                        val targetW = 420
+                                        val targetW = 360
                                         val scale = targetW.toFloat() / soft.width.toFloat()
                                         val targetH = maxOf(1, (soft.height * scale).toInt())
                                         val scaled = Bitmap.createScaledBitmap(soft, targetW, targetH, true)
                                         soft.recycle()
                                         val baos = ByteArrayOutputStream()
-                                        scaled.compress(Bitmap.CompressFormat.JPEG, 58, baos)
+                                        scaled.compress(Bitmap.CompressFormat.JPEG, 50, baos)
                                         scaled.recycle()
                                         encoded = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
                                     }
@@ -250,9 +260,9 @@ object NaboAgent {
         val thought = obj.optString("thought", "").trim()
         val action = obj.optString("action", "").trim().lowercase(Locale.ROOT)
         stepHistory.add("Step $stepCount [$action]:$thought")
-        if (stepHistory.size > 10) stepHistory.removeAt(0)
+        if (stepHistory.size > 8) stepHistory.removeAt(0)
 
-        var nextDelay = 950L
+        var nextDelay = 600L
 
         when (action) {
             "done" -> {
@@ -269,7 +279,7 @@ object NaboAgent {
                         stepHistory.add("Note: App '$appName' not found")
                     }
                 }
-                nextDelay = 1600L
+                nextDelay = 1150L
             }
 
             "click" -> {
@@ -280,7 +290,7 @@ object NaboAgent {
                 } else {
                     stepHistory.add("Note: Element #$id not found on screen")
                 }
-                nextDelay = 1000L
+                nextDelay = 600L
             }
 
             "tap" -> {
@@ -290,7 +300,7 @@ object NaboAgent {
                 if (x in 0f..dm.widthPixels.toFloat() && y in 0f..dm.heightPixels.toFloat()) {
                     tap(service, x, y)
                 }
-                nextDelay = 1000L
+                nextDelay = 600L
             }
 
             "type" -> {
@@ -305,40 +315,40 @@ object NaboAgent {
                     if (submit && Build.VERSION.SDK_INT >= 30) {
                         handler.postDelayed({
                             target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
-                        }, 250L)
+                        }, 180L)
                     }
                 } else {
                     stepHistory.add("Note: Input box #$id not found")
                 }
-                nextDelay = 1100L
+                nextDelay = 650L
             }
 
             "scroll_down" -> {
                 swipe(service, 0.50f, 0.78f, 0.50f, 0.24f)
-                nextDelay = 850L
+                nextDelay = 500L
             }
 
             "scroll_up" -> {
                 swipe(service, 0.50f, 0.26f, 0.50f, 0.78f)
-                nextDelay = 850L
+                nextDelay = 500L
             }
 
             "back" -> {
                 service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-                nextDelay = 850L
+                nextDelay = 500L
             }
 
             "home" -> {
                 service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
-                nextDelay = 850L
+                nextDelay = 500L
             }
 
             "wait" -> {
-                nextDelay = obj.optLong("ms", 1500L).coerceIn(700L, 4000L)
+                nextDelay = obj.optLong("ms", 1000L).coerceIn(500L, 3000L)
             }
 
             else -> {
-                nextDelay = 950L
+                nextDelay = 600L
             }
         }
 
@@ -355,46 +365,32 @@ object NaboAgent {
         history: List<String>,
         screenshotB64: String?
     ): JSONObject? {
-        val histText = if (history.isEmpty()) "None yet" else history.joinToString("\n")
+        val histText = if (history.isEmpty()) "None" else history.joinToString("\n")
         val prompt = """
-You are Nabo's high-intelligence autonomous Android phone agent.
-You can SEE the current screen (both the screenshot image if attached AND the interactive UI elements list with exact coordinates).
-Think deeply, carefully, and fast step-by-step until the USER GOAL is 100% completed.
-
-USER GOAL: "$goal"
-CURRENT STEP: $step / $MAX_STEPS
-PREVIOUS STEPS TAKEN:
+Fast autonomous Android agent. Complete USER GOAL in minimum steps.
+GOAL: "$goal" | STEP: $step/$MAX_STEPS
+HISTORY:
 $histText
-
-CURRENT SCREEN ELEMENTS:
+SCREEN:
 $uiDump
-
-CRITICAL RULES:
-1. Analyze what is visually on screen right now and what the next best step is.
-2. If an AD, popup, "Skip", "Skip Ad", "Close", "Dismiss", "Not now", or "X" button is blocking the screen, click or tap it immediately.
-3. If you entered the wrong screen or got stuck, use "back" or try a smarter path.
-4. For YouTube / Music:
-   - Open YouTube if not already inside it.
-   - Click Search, type the exact corrected song/video name with submit=true (or click a search suggestion).
-   - Click or tap the matching video (ignore Sponsored/Ad items).
-   - Once the video player is open and playing (and no skippable ad is blocking), return "done".
-5. If an icon/thumbnail/button has no ID in the list, use "tap" with exact pixel (x, y) coordinates based on the screen size.
-6. Return ONLY ONE compact JSON object (no markdown, no extra text):
-- {"thought":"brief clear reasoning","action":"open_app","app":"youtube|whatsapp|instagram|messenger|facebook|chrome|settings|..."}
-- {"thought":"brief clear reasoning","action":"click","id":5}
-- {"thought":"brief clear reasoning","action":"tap","x":540,"y":960}
-- {"thought":"brief clear reasoning","action":"type","id":3,"text":"exact text in requested language/script","submit":true}
-- {"thought":"brief clear reasoning","action":"scroll_down"}
-- {"thought":"brief clear reasoning","action":"scroll_up"}
-- {"thought":"brief clear reasoning","action":"back"}
-- {"thought":"brief clear reasoning","action":"home"}
-- {"thought":"brief clear reasoning","action":"wait","ms":1500}
-- {"thought":"brief clear reasoning","action":"done","message":"Short confirmation in user's language"}
+RULES:
+- Skip/Close any AD or popup immediately.
+- If wrong screen/stuck, use "back".
+- YouTube: open YouTube -> click Search -> type corrected song with submit=true -> click matching video (skip Sponsored) -> once playing, return "done".
+- Return ONLY ONE compact JSON (no markdown):
+{"thought":"short","action":"open_app","app":"youtube|whatsapp|..."}
+{"thought":"short","action":"click","id":5}
+{"thought":"short","action":"tap","x":540,"y":960}
+{"thought":"short","action":"type","id":3,"text":"exact text","submit":true}
+{"thought":"short","action":"scroll_down"|"scroll_up"|"back"|"home"}
+{"thought":"short","action":"wait","ms":1000}
+{"thought":"short","action":"done","message":"short reply in user's language"}
 """.trimIndent()
 
+        // সবচেয়ে ফাস্ট flash-lite মডেল সবার আগে
         val models = listOf(
-            "gemini-2.5-flash",
             "gemini-2.5-flash-lite",
+            "gemini-2.5-flash",
             "gemini-3.5-flash-lite",
             "gemini-3.8-flash",
             "gemini-3.1-flash-lite"
@@ -406,8 +402,8 @@ CRITICAL RULES:
                 conn.requestMethod = "POST"
                 conn.setRequestProperty("Content-Type", "application/json")
                 conn.setRequestProperty("x-goog-api-key", apiKey)
-                conn.connectTimeout = 10000
-                conn.readTimeout = 18000
+                conn.connectTimeout = 8000
+                conn.readTimeout = 14000
                 conn.doOutput = true
 
                 val parts = JSONArray().put(JSONObject().put("text", prompt))
@@ -423,7 +419,7 @@ CRITICAL RULES:
                 }
 
                 val body = JSONObject()
-                    .put("generationConfig", JSONObject().put("temperature", 0.15).put("maxOutputTokens", 280))
+                    .put("generationConfig", JSONObject().put("temperature", 0.1).put("maxOutputTokens", 180))
                     .put("contents", JSONArray().put(JSONObject().put("parts", parts)))
                 conn.outputStream.use { it.write(body.toString().toByteArray()) }
 
@@ -458,7 +454,7 @@ CRITICAL RULES:
         var nextId = 1
 
         fun walk(n: AccessibilityNodeInfo?, depth: Int) {
-            if (n == null || depth > 22 || list.size >= 55) return
+            if (n == null || depth > 20 || list.size >= 40) return
             if (n.isVisibleToUser) {
                 val r = Rect()
                 n.getBoundsInScreen(r)
@@ -470,17 +466,17 @@ CRITICAL RULES:
                         txt.isNotEmpty() -> txt
                         desc.isNotEmpty() -> desc
                         else -> ""
-                    }.replace("\n", " ").take(75)
+                    }.replace("\n", " ").take(55)
 
                     val isInput = n.isEditable
                     val isBtn = n.isClickable
-                    if (isInput || (isBtn && label.isNotEmpty()) || (!isBtn && label.length >= 3 && depth <= 12)) {
+                    if (isInput || (isBtn && label.isNotEmpty()) || (!isBtn && label.length >= 3 && depth <= 10)) {
                         val role = when {
                             isInput -> "input"
                             isBtn -> "button"
                             else -> "text"
                         }
-                        if (isInput || isBtn || list.size < 45) {
+                        if (isInput || isBtn || list.size < 32) {
                             list.add(UiElement(nextId++, role, label.ifEmpty { "input_box" }, r, n))
                         }
                     }
@@ -488,7 +484,7 @@ CRITICAL RULES:
             }
             for (i in 0 until n.childCount) {
                 walk(n.getChild(i), depth + 1)
-                if (list.size >= 55) break
+                if (list.size >= 40) break
             }
         }
         walk(root, 0)
@@ -497,9 +493,9 @@ CRITICAL RULES:
 
     private fun buildUiDump(pkg: String, screenW: Int, screenH: Int, elements: List<UiElement>): String {
         val sb = StringBuilder()
-        sb.append("Package: ").append(pkg).append(" | Screen: ${screenW}x${screenH}\n")
+        sb.append("Pkg:").append(pkg).append(" ${screenW}x${screenH}\n")
         for (e in elements) {
-            sb.append("[${e.id}] (${e.role}) \"${e.label}\" @(${e.bounds.centerX()},${e.bounds.centerY()})\n")
+            sb.append("[${e.id}](${e.role})\"${e.label}\"@${e.bounds.centerX()},${e.bounds.centerY()}\n")
         }
         return sb.toString()
     }
@@ -535,7 +531,7 @@ CRITICAL RULES:
         if (Build.VERSION.SDK_INT < 24) return
         val p = Path().apply { moveTo(x, y) }
         val g = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(p, 0L, 65L))
+            .addStroke(GestureDescription.StrokeDescription(p, 0L, 55L))
             .build()
         service.dispatchGesture(g, null, null)
     }
@@ -548,7 +544,7 @@ CRITICAL RULES:
             lineTo(dm.widthPixels * x2f, dm.heightPixels * y2f)
         }
         val g = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(p, 0L, 260L))
+            .addStroke(GestureDescription.StrokeDescription(p, 0L, 220L))
             .build()
         service.dispatchGesture(g, null, null)
     }
