@@ -26,14 +26,8 @@ import java.net.URL
 import java.util.Calendar
 
 object LiveSearchHelper {
-    private val SEARCH_MODELS = listOf(
-        "gemini-2.5-flash",
-        "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite"
-    )
-
-    fun search(key: String, query: String): String {
-        for (model in SEARCH_MODELS) {
+    fun search(ctx: Context, key: String, query: String): String {
+        for (model in ModelManager.getModels(ctx, think = false)) {
             try {
                 val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
                 val conn = url.openConnection() as HttpURLConnection
@@ -66,7 +60,10 @@ object LiveSearchHelper {
                     if (t.isNotEmpty()) sb.append(t).append(" ")
                 }
                 val ans = sb.toString().replace("*", "").trim()
-                if (ans.isNotEmpty()) return ans
+                if (ans.isNotEmpty()) {
+                    ModelManager.markWorking(ctx, model, think = false)
+                    return ans
+                }
             } catch (e: Exception) {
             }
         }
