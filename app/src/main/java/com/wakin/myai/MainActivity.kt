@@ -59,9 +59,10 @@ import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
 
+    // সবচেয়ে ফাস্ট flash-lite মডেল সবার আগে
     private val MODELS = listOf(
-        "gemini-2.5-flash",
         "gemini-2.5-flash-lite",
+        "gemini-2.5-flash",
         "gemini-3.5-flash-lite",
         "gemini-3.8-flash",
         "gemini-3.1-flash-lite"
@@ -297,10 +298,12 @@ class MainActivity : Activity() {
         LifetimeChatStore.saveChat(this, activeChatId, uiMessages, history)
     }
 
+    // স্পিড অপ্টিমাইজেশন: শুধু শেষের ১৬টা মেসেজ পাঠাবে যাতে বড় চ্যাটেও রিপ্লাই ফাস্ট থাকে
     private fun sanitizedHistory(): JSONArray {
         val clean = JSONArray()
         var lastRole = ""
-        for (i in 0 until history.length()) {
+        val startIdx = maxOf(0, history.length() - 16)
+        for (i in startIdx until history.length()) {
             val item = history.optJSONObject(i) ?: continue
             val role = item.optString("role", "")
             if (role.isEmpty()) continue
@@ -2031,7 +2034,7 @@ class MainActivity : Activity() {
                 lastError = "HTTP $code ($model): " + resp.take(150)
                 if (code == 404) break
                 if (code !in listOf(-1, 429, 500, 503, 504)) throw Exception(lastError)
-                if (attempt == 1) Thread.sleep(1500)
+                if (attempt == 1) Thread.sleep(1000)
             }
         }
         throw Exception(lastError)
@@ -2053,8 +2056,8 @@ class MainActivity : Activity() {
         conn.requestMethod = "POST"
         conn.setRequestProperty("Content-Type", "application/json")
         conn.setRequestProperty("x-goog-api-key", key.trim())
-        conn.connectTimeout = 25000
-        conn.readTimeout = 60000
+        conn.connectTimeout = 15000
+        conn.readTimeout = 45000
         conn.doOutput = true
 
         val genConfig = JSONObject()
@@ -2133,7 +2136,7 @@ class MainActivity : Activity() {
                     wakeMode = false; continuousMode = false
                     runOnUiThread {
                         moveTaskToBack(true)
-                        NaboAgent.start(this, goal)
+                        NaboAgent.start(this, goal, 750L)
                     }
                     Pair("", "Autonomous Agent: $goal")
                 }
@@ -2311,7 +2314,7 @@ class MainActivity : Activity() {
                     wakeMode = false; continuousMode = false
                     if (isAccessibilityOn()) {
                         runOnUiThread {
-                            NaboAgent.start(this, "Click and play the matching video for '$song' on the current screen, and skip any ads")
+                            NaboAgent.start(this, "Click and play the matching video for '$song' on the current screen, and skip any ads", 1100L)
                         }
                     }
                     Pair("", note)
