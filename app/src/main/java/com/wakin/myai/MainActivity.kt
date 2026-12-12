@@ -2396,7 +2396,7 @@ class MainActivity : Activity() {
                 val q = a.optString("query", "").trim()
                 if (q.isEmpty()) Pair("কী খুঁজতে হবে বুঝতে পারিনি।", "")
                 else {
-                    val ans = LiveSearchHelper.search(getKey().trim(), q)
+                    val ans = LiveSearchHelper.search(this, getKey().trim(), q)
                     if (ans.isNotEmpty()) Pair(ans, "Google Search: $q")
                     else Pair("ইন্টারনেট থেকে এই তথ্যটা এখন পাওয়া যায়নি।", "")
                 }
@@ -2405,7 +2405,7 @@ class MainActivity : Activity() {
                 val topic = a.optString("topic", "").trim()
                 if (topic.isEmpty()) Pair("কোন বিষয়ে রিসার্চ করতে হবে বলো।", "")
                 else {
-                    val report = DeepResearchHelper.research(getKey().trim(), topic)
+                    val report = DeepResearchHelper.research(this, getKey().trim(), topic)
                     if (report.isNotEmpty()) {
                         CanvasHelper.update("Research_$topic", report)
                         Pair(report, "Deep Research done (Canvas-e edit/PDF save kora jabe)")
