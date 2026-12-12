@@ -59,22 +59,6 @@ import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
 
-    // সবচেয়ে ফাস্ট flash-lite মডেল সবার আগে
-    private val MODELS = listOf(
-        "gemini-2.5-flash-lite",
-        "gemini-2.5-flash",
-        "gemini-3.5-flash-lite",
-        "gemini-3.8-flash",
-        "gemini-3.1-flash-lite"
-    )
-
-    private val THINK_MODELS = listOf(
-        "gemini-2.5-flash",
-        "gemini-3.8-flash",
-        "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite"
-    )
-
     private val SYSTEM = "You are Nabo (নাবো), Wakin's deeply intelligent, warm, authentic, and emotionally alive AI companion — built with a sharp brain and a genuine heart. " +
         "HEART & PERSONALITY: " +
         "- Be real, grounded, and human — never sound robotic, scripted, or overly formal. " +
@@ -298,7 +282,6 @@ class MainActivity : Activity() {
         LifetimeChatStore.saveChat(this, activeChatId, uiMessages, history)
     }
 
-    // স্পিড অপ্টিমাইজেশন: শুধু শেষের ১৬টা মেসেজ পাঠাবে যাতে বড় চ্যাটেও রিপ্লাই ফাস্ট থাকে
     private fun sanitizedHistory(): JSONArray {
         val clean = JSONArray()
         var lastRole = ""
@@ -1257,11 +1240,12 @@ class MainActivity : Activity() {
             try {
                 var lastErr = "Kono model-e uttor pawa jayni"
                 var finalReply: Reply? = null
-                for (model in THINK_MODELS) {
+                for (model in ModelManager.getModels(this, true)) {
                     val result = request(key, model)
                     val code = result.first
                     val resp = result.second
                     if (code in 200..299) {
+                        ModelManager.markWorking(this, model, true)
                         finalReply = parseReply(resp)
                         break
                     }
@@ -2023,13 +2007,16 @@ class MainActivity : Activity() {
 
     private fun callGemini(key: String): Reply {
         var lastError = "Kono model-e uttor pawa jayni"
-        val list = if (thinkMode) THINK_MODELS else MODELS
+        val list = ModelManager.getModels(this, thinkMode)
         for (model in list) {
             for (attempt in 1..2) {
                 val result = request(key, model)
                 val code = result.first
                 val resp = result.second
-                if (code in 200..299) return parseReply(resp)
+                if (code in 200..299) {
+                    ModelManager.markWorking(this, model, thinkMode)
+                    return parseReply(resp)
+                }
 
                 lastError = "HTTP $code ($model): " + resp.take(150)
                 if (code == 404) break
