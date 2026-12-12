@@ -660,7 +660,6 @@ class WakeService : Service() {
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
 
-        // মাল্টি-ল্যাঙ্গুয়েজ হিন্ট (Bangla + English + Hindi)
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-BD")
@@ -676,7 +675,6 @@ class WakeService : Service() {
         r.startListening(intent)
     }
 
-    // অফলাইন ফাস্ট কমান্ড: নেট ছাড়াই ০ সেকেন্ডে টর্চ, ভলিউম, অ্যালার্ম, ব্যাটারি, সময় কাজ করবে
     private fun tryOfflineFastCommand(raw: String, low: String): Boolean {
         if (RingService.running && (low.contains("অ্যালার্ম") || low.contains("alarm") || low.contains("বন্ধ") || low.contains("stop"))) {
             Alarms.stopRinging(this)
@@ -738,7 +736,6 @@ class WakeService : Service() {
         return false
     }
 
-    // টার্বো AI ইন্টেন্ট রিজলভার (flash-lite সবার আগে + কম টোকেন + ফাস্ট টাইমআউট)
     private fun resolveBgCommandWithAi(raw: String, onDone: (Boolean) -> Unit) {
         val key = getSharedPreferences("myai", Context.MODE_PRIVATE).getString("key", "")?.trim() ?: ""
         if (key.isEmpty()) {
@@ -761,13 +758,7 @@ Return ONLY ONE compact JSON (no markdown):
 6. Short chat reply: {"action":"reply","text":"1-line reply in user's language"}
 """.trimIndent()
 
-            val models = listOf(
-                "gemini-2.5-flash-lite",
-                "gemini-2.5-flash",
-                "gemini-3.5-flash-lite",
-                "gemini-3.8-flash",
-                "gemini-3.1-flash-lite"
-            )
+            val models = ModelManager.getModels(this, think = false)
             for (model in models) {
                 try {
                     val url = URL("https", "generativelanguage.googleapis.com", "/v1beta/models/$model:generateContent")
@@ -780,7 +771,7 @@ Return ONLY ONE compact JSON (no markdown):
                     conn.doOutput = true
 
                     val body = JSONObject()
-                        .put("generationConfig", JSONObject().put("temperature", 0.15).put("maxOutputTokens", 160))
+                        .put("generationConfig", JSONObject().put("temperature", 0.15).put("maxOutputTokens", 512))
                         .put(
                             "contents",
                             JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt))))
@@ -797,6 +788,7 @@ Return ONLY ONE compact JSON (no markdown):
                         val start = text.indexOf('{')
                         val end = text.lastIndexOf('}')
                         if (start >= 0 && end > start) {
+                            ModelManager.markWorking(this, model, think = false)
                             json = JSONObject(text.substring(start, end + 1))
                             break
                         }
