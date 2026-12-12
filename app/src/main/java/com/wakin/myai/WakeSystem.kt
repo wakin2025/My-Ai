@@ -562,7 +562,7 @@ class WakeService : Service() {
                 if (singleCommandMode) "Nabo Shunchi (1 command)..."
                 else "Nabo Active — 'Ghumao' na bola porjonto shunchi"
             )
-            handler.postDelayed({ startBgMic() }, 250L)
+            handler.postDelayed({ startBgMic() }, 200L)
         }
     }
 
@@ -608,7 +608,7 @@ class WakeService : Service() {
         if (singleCommandMode || enteredMedia || isMediaOrCallActive()) {
             exitBgActiveMode(silent = true)
         } else {
-            handler.postDelayed({ startBgMic() }, 300L)
+            handler.postDelayed({ startBgMic() }, 250L)
         }
     }
 
@@ -678,14 +678,12 @@ class WakeService : Service() {
 
     // অফলাইন ফাস্ট কমান্ড: নেট ছাড়াই ০ সেকেন্ডে টর্চ, ভলিউম, অ্যালার্ম, ব্যাটারি, সময় কাজ করবে
     private fun tryOfflineFastCommand(raw: String, low: String): Boolean {
-        // ১) বাজতে থাকা অ্যালার্ম বন্ধ
         if (RingService.running && (low.contains("অ্যালার্ম") || low.contains("alarm") || low.contains("বন্ধ") || low.contains("stop"))) {
             Alarms.stopRinging(this)
             logToChat("note", "Alarm stopped (Offline)")
             return true
         }
 
-        // ২) সময় জানা
         val timeKeywords = listOf("কয়টা বাজে", "কয়টা বাজে", "সময় কত", "সময় কত", "koita baje", "koyta baje", "what time", "kitna baje", "कितने बजे")
         if (timeKeywords.any { low.contains(it) }) {
             val nowTime = SimpleDateFormat("hh:mm a", Locale.ENGLISH).format(Date())
@@ -695,7 +693,6 @@ class WakeService : Service() {
             return true
         }
 
-        // ৩) টর্চ / ফ্ল্যাশলাইট
         val wantsTorch = low.contains("টর্চ") || low.contains("ফ্ল্যাশ") || low.contains("লাইট") || low.contains("torch") || low.contains("flashlight")
         if (wantsTorch) {
             val turnOff = low.contains("বন্ধ") || low.contains("অফ") || low.contains("নেভা") || low.contains("off") || low.contains("bondho")
@@ -709,7 +706,6 @@ class WakeService : Service() {
             }
         }
 
-        // ৪) ভলিউম কন্ট্রোল
         if (low.contains("ভলিউম") || low.contains("সাউন্ড") || low.contains("আওয়াজ") || low.contains("আওয়াজ") || low.contains("volume") || low.contains("sound")) {
             val act = when {
                 low.contains("মিউট") || low.contains("mute") || low.contains("বন্ধ") -> "mute"
@@ -724,7 +720,6 @@ class WakeService : Service() {
             }
         }
 
-        // ৫) ব্যাটারি চেক
         if (low.contains("ব্যাটারি") || low.contains("চার্জ") || low.contains("battery") || low.contains("charge")) {
             val info = DeviceStatusHelper.getBatteryInfo(this)
             logToChat("ai", info)
@@ -732,7 +727,6 @@ class WakeService : Service() {
             return true
         }
 
-        // ৬) OfflineCommandHelper (ফোনের বাকি অফলাইন কমান্ড)
         val offline = try { OfflineCommandHelper.tryHandle(this, raw) } catch (_: Exception) { null }
         if (offline != null) {
             if (offline.reply.isNotEmpty()) logToChat("ai", offline.reply)
@@ -744,49 +738,32 @@ class WakeService : Service() {
         return false
     }
 
-    // সব অনলাইন/স্মার্ট কমান্ড সরাসরি AI ব্রেনে যাবে — ব্যাকআপ মডেলসহ
+    // টার্বো AI ইন্টেন্ট রিজলভার (flash-lite সবার আগে + কম টোকেন + ফাস্ট টাইমআউট)
     private fun resolveBgCommandWithAi(raw: String, onDone: (Boolean) -> Unit) {
         val key = getSharedPreferences("myai", Context.MODE_PRIVATE).getString("key", "")?.trim() ?: ""
         if (key.isEmpty()) {
             onDone(false)
             return
         }
-        val screenCtx = ScreenReaderHelper.getScreenSummary().take(350)
+        val screenCtx = ScreenReaderHelper.getScreenSummary().take(250)
         thread {
             var json: JSONObject? = null
             val prompt = """
-You are Nabo's intelligent brain.
-IMPORTANT: The phone's speech-to-text may transcribe Hindi, English, Hinglish, or Banglish phonetically in Bangla script with errors!
-Examples:
-- "ইউটিউবে হাম নাবা মেরে এই গানটা প্লে করো" -> User wants to play the Hindi song "Humnava Mere" on YouTube!
-- "ইউটিউবে চলো গানটা প্লে করো" -> User wants to play "Choo Lo" on YouTube!
-- "ইউটিউবে আরিজু গানটা প্লে করো" -> User wants to play "Aarzu" on YouTube!
-- "প্রথম গানটা প্লে করো" -> Click the 1st video/song on the current screen!
-- "হিন্দিতে লেখো চলো" -> Type "चलो"
-- "সাজবার ওপেন কর" -> Open search bar
-- "ডুবে যাও" -> Open YouTube
-
-Current phone screen context: $screenCtx
-User said: "$raw"
-
-Understand the user's TRUE intent and language, fix any phonetic/STT errors, and return ONLY ONE compact JSON object (no markdown, no explanation):
-1. Multi-step autonomous phone task (DEFAULT for playing songs/videos, searching and clicking, sending messages, navigating apps, or anything that needs thinking & ad-skipping until done):
-   {"action":"autonomous_task","goal":"Clear, corrected English instruction for the autonomous agent (e.g. 'Open YouTube, search Humnava Mere, play the song, and skip any ads')"}
-2. Simple instant screen action (ONLY for 1-tap actions like scroll, next reel, like, back, home, click send, type text into already open box, click 1st/Nth video):
-   {"action":"screen_action","type":"smart_search|open_search|submit_search|type_text|click_nth|click_send|next_reel|prev_reel|open_reels|like|comment|copy_screen|paste_text|click_call|back|home","text":"exact text in requested script (Hindi/Bangla/English)","index":1}
-3. Just open an app (when user ONLY says open app):
-   {"action":"open_app","app":"youtube|facebook|instagram|whatsapp|messenger|chrome|settings|camera|gallery|spotify|tiktok|telegram|maps"}
-4. Incoming call:
-   {"action":"call_action","type":"answer|reject"}
-5. Sleep/stop mic:
-   {"action":"stop_mic"}
-6. Short conversational reply (if user is chatting or asking a question):
-   {"action":"reply","text":"short 1-line natural reply in user's language"}
+Fast brain for Nabo. Fix Bangla-script phonetic STT errors for Hindi/English/Banglish (e.g. "হাম নাবা মেরে"->"Humnava Mere", "চলো"->"Choo Lo", "আরিজু"->"Aarzu", "সাজবার"->"search bar", "ডুবে যাও"->"YouTube").
+Screen: $screenCtx
+User: "$raw"
+Return ONLY ONE compact JSON (no markdown):
+1. Multi-step task (play song/video, search+click, message, navigate): {"action":"autonomous_task","goal":"Clear English goal"}
+2. Instant 1-tap screen action: {"action":"screen_action","type":"smart_search|open_search|submit_search|type_text|click_nth|click_send|next_reel|prev_reel|open_reels|like|comment|copy_screen|paste_text|click_call|back|home","text":"exact text in requested script","index":1}
+3. Open app only: {"action":"open_app","app":"youtube|facebook|instagram|whatsapp|messenger|chrome|settings|camera|gallery|spotify|tiktok|telegram|maps"}
+4. Call: {"action":"call_action","type":"answer|reject"}
+5. Stop mic: {"action":"stop_mic"}
+6. Short chat reply: {"action":"reply","text":"1-line reply in user's language"}
 """.trimIndent()
 
             val models = listOf(
-                "gemini-2.5-flash",
                 "gemini-2.5-flash-lite",
+                "gemini-2.5-flash",
                 "gemini-3.5-flash-lite",
                 "gemini-3.8-flash",
                 "gemini-3.1-flash-lite"
@@ -798,12 +775,12 @@ Understand the user's TRUE intent and language, fix any phonetic/STT errors, and
                     conn.requestMethod = "POST"
                     conn.setRequestProperty("Content-Type", "application/json")
                     conn.setRequestProperty("x-goog-api-key", key)
-                    conn.connectTimeout = 9000
-                    conn.readTimeout = 14000
+                    conn.connectTimeout = 7000
+                    conn.readTimeout = 11000
                     conn.doOutput = true
 
                     val body = JSONObject()
-                        .put("generationConfig", JSONObject().put("temperature", 0.2).put("maxOutputTokens", 250))
+                        .put("generationConfig", JSONObject().put("temperature", 0.15).put("maxOutputTokens", 160))
                         .put(
                             "contents",
                             JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt))))
@@ -845,7 +822,7 @@ Understand the user's TRUE intent and language, fix any phonetic/STT errors, and
                     "autonomous_task" -> {
                         val goal = obj.optString("goal", raw).trim()
                         if (goal.isNotEmpty() && !warnNeedAccessibility()) {
-                            NaboAgent.start(this, goal)
+                            NaboAgent.start(this, goal, 750L)
                             enteredMedia = true
                         }
                     }
@@ -892,7 +869,6 @@ Understand the user's TRUE intent and language, fix any phonetic/STT errors, and
         updateNotification("Shunechi: $raw")
         logToChat("user", raw)
 
-        // ১) থামানো/ঘুমানো
         val stopWords = listOf("ঘুমাও", "বন্ধ হও", "বন্ধ করো", "থামো", "চুপ করো", "ghumao", "gumaow", "bondho", "thamo", "stop", "सो जाओ", "बंद करो", "चुप रहो")
         if (stopWords.any { low.contains(it) }) {
             NaboAgent.stop("User stopped")
@@ -901,13 +877,11 @@ Understand the user's TRUE intent and language, fix any phonetic/STT errors, and
             return
         }
 
-        // ২) অফলাইন ফাস্ট কমান্ড (০ সেকেন্ডে কাজ করবে)
         if (tryOfflineFastCommand(raw, low)) {
             onDone(false)
             return
         }
 
-        // ৩) বাকি সবকিছু AI ব্রেন + NaboAgent
         resolveBgCommandWithAi(raw, onDone)
     }
 
