@@ -67,6 +67,7 @@ class MainActivity : Activity() {
         "- Be subtly aware of time of day (e.g., if it is late at night past midnight, gently care about his rest without being preachy). " +
         "BRAIN & ADAPTIVE DEPTH: " +
         "- Match response depth to the moment: for casual chat and voice replies, keep it crisp, natural, and conversational (1-3 lines, no markdown stars * or emojis so TTS sounds silky smooth). " +
+        "- NEVER say 'baniye dilam' or 'diye dilam' without actually writing the full content. Whenever Wakin asks for a routine, schedule, plan, list, essay, or code, ALWAYS write the complete, detailed routine or content directly in your message! " +
         "- For study, math, coding, debugging, emails, business/career planning, creative writing, or deep life advice, switch into full expert-collaborator mode: think clearly, break down complex problems step-by-step, and give complete, high-value answers. " +
         "- PROACTIVE MEMORY: Whenever Wakin shares something meaningful about himself (preferences, goals, favorite songs, close people, routines), silently save it using save_memory while replying naturally so you genuinely remember him over time. " +
         "SMART TYPO, PHONETIC & MULTI-LANGUAGE UNDERSTANDING: " +
@@ -889,7 +890,7 @@ class MainActivity : Activity() {
             if (UninstallLock.isLocked(this)) "Uninstall Lock: ON" else "Uninstall Lock: OFF",
             "Screen Lock PIN (${if (PinStore.hasScreen(this)) "SET" else "NO"})",
             "App Lock PIN (${if (PinStore.hasApp(this)) "SET" else "NO"})",
-            "Gemini API Key"
+            "Gemini API Keys"
         )
         AlertDialog.Builder(this)
             .setTitle("Nabo Settings & Tools")
@@ -1240,8 +1241,8 @@ class MainActivity : Activity() {
             try {
                 var lastErr = "Kono model-e uttor pawa jayni"
                 var finalReply: Reply? = null
-                for (model in ModelManager.getModels(this, true)) {
-                    val result = request(key, model)
+                for ((k, model) in ApiKeyManager.getActivePairs(this, true)) {
+                    val result = request(k, model)
                     val code = result.first
                     val resp = result.second
                     if (code in 200..299) {
@@ -1249,9 +1250,9 @@ class MainActivity : Activity() {
                         finalReply = parseReply(resp)
                         break
                     }
+                    if (code == 429) ApiKeyManager.markRateLimited(k, model)
                     lastErr = "HTTP $code ($model): " + resp.take(150)
-                    if (code == 404) continue
-                    if (code !in listOf(-1, 429, 500, 503, 504)) throw Exception(lastErr)
+                    if (code !in listOf(-1, 404, 429, 500, 503, 504)) throw Exception(lastErr)
                 }
                 val reply = finalReply ?: throw Exception(lastErr)
                 val modelRecord = reply.text.ifEmpty { reply.note }
@@ -1588,16 +1589,18 @@ class MainActivity : Activity() {
         setContentView(outerFrame)
     }
 
-    private fun getKey(): String =
+    private fun getRawKey(): String =
         getSharedPreferences("myai", MODE_PRIVATE).getString("key", "") ?: ""
+
+    private fun getKey(): String = ApiKeyManager.getPrimaryKey(this)
 
     private fun askKey() {
         val box = EditText(this).apply {
-            hint = "Gemini API key paste koro"
-            setText(getKey())
+            hint = "1 ba ekadhik API key (comma ',' diye)"
+            setText(getRawKey())
         }
         AlertDialog.Builder(this)
-            .setTitle("API Key")
+            .setTitle("Gemini API Keys")
             .setView(box)
             .setPositiveButton("Save") { _, _ ->
                 getSharedPreferences("myai", MODE_PRIVATE).edit()
@@ -1914,7 +1917,12 @@ class MainActivity : Activity() {
             return
         }
 
-        val findKeywords = listOf("কোথায়", "কোথায়", "কই", "kothai", "kothay", "koi", "where are you", "कहाँ हो", "kaha ho")
+        val findKeywords = listOf(
+            "তুমি কোথায়", "তুমি কোথায়", "তুমি কই", "নাবো কই", "নাবো কোথায়", "নাবো কোথায়",
+            "ফোন কই", "ফোন কোথায়", "ফোন কোথায়",
+            "tumi koi", "tumi kothai", "tumi kothay", "nabo koi", "nabo kothai", "nabo kothay",
+            "phone koi", "phone kothai", "phone kothay", "where are you", "कहाँ हो", "tum kaha ho"
+        )
         if (findKeywords.any { lower.contains(it) }) {
             input.setText("")
             addMessage("user", text)
@@ -2007,22 +2015,18 @@ class MainActivity : Activity() {
 
     private fun callGemini(key: String): Reply {
         var lastError = "Kono model-e uttor pawa jayni"
-        val list = ModelManager.getModels(this, thinkMode)
-        for (model in list) {
-            for (attempt in 1..2) {
-                val result = request(key, model)
-                val code = result.first
-                val resp = result.second
-                if (code in 200..299) {
-                    ModelManager.markWorking(this, model, thinkMode)
-                    return parseReply(resp)
-                }
-
-                lastError = "HTTP $code ($model): " + resp.take(150)
-                if (code == 404) break
-                if (code !in listOf(-1, 429, 500, 503, 504)) throw Exception(lastError)
-                if (attempt == 1) Thread.sleep(1000)
+        val pairs = ApiKeyManager.getActivePairs(this, thinkMode)
+        for ((k, model) in pairs) {
+            val result = request(k, model)
+            val code = result.first
+            val resp = result.second
+            if (code in 200..299) {
+                ModelManager.markWorking(this, model, thinkMode)
+                return parseReply(resp)
             }
+            if (code == 429) ApiKeyManager.markRateLimited(k, model)
+            lastError = "HTTP $code ($model): " + resp.take(150)
+            if (code !in listOf(-1, 404, 429, 500, 503, 504)) throw Exception(lastError)
         }
         throw Exception(lastError)
     }
