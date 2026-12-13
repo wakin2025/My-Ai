@@ -23,6 +23,7 @@ import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 
@@ -61,6 +62,59 @@ object ModelManager {
     }
 }
 
+// Multi-API Key Rotation + 60s Rate-Limit Cooldown Manager
+object ApiKeyManager {
+    private const val PREFS = "myai"
+    private const val KEY_PREF = "key"
+    private const val COOLDOWN_MS = 60_000L
+    private val cooldownUntil = ConcurrentHashMap<String, Long>()
+
+    fun getKeys(ctx: Context): List<String> {
+        val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_PREF, "") ?: ""
+        return raw.split(",", "\n", ";")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+    }
+
+    fun getPrimaryKey(ctx: Context): String {
+        val keys = getKeys(ctx)
+        if (keys.isEmpty()) return ""
+        val now = System.currentTimeMillis()
+        val fresh = keys.firstOrNull { k ->
+            cooldownUntil.entries.none { it.key.startsWith("$k|") && it.value > now }
+        }
+        return fresh ?: keys.first()
+    }
+
+    fun markRateLimited(key: String, model: String) {
+        cooldownUntil["$key|$model"] = System.currentTimeMillis() + COOLDOWN_MS
+    }
+
+    fun getActivePairs(ctx: Context, think: Boolean = false): List<Pair<String, String>> {
+        val keys = getKeys(ctx)
+        val models = ModelManager.getModels(ctx, think)
+        if (keys.isEmpty()) return emptyList()
+
+        val now = System.currentTimeMillis()
+        val ready = ArrayList<Pair<String, String>>()
+        val cooling = ArrayList<Pair<String, String>>()
+
+        // আগে working model-এর সাথে সব key ঘুরাবে, তারপর পরের model-এ যাবে
+        for (m in models) {
+            for (k in keys) {
+                val until = cooldownUntil["$k|$m"] ?: 0L
+                if (now >= until) {
+                    ready.add(Pair(k, m))
+                } else {
+                    cooling.add(Pair(k, m))
+                }
+            }
+        }
+        return if (ready.isNotEmpty()) ready + cooling else cooling
+    }
+}
+
 object NaboAgent {
 
     private val handler = Handler(Looper.getMainLooper())
@@ -71,8 +125,10 @@ object NaboAgent {
     @Volatile private var stepCount = 0
     @Volatile private var appCtx: Context? = null
     @Volatile private var lastApiError = ""
+    @Volatile private var lastActionSig = ""
+    @Volatile private var sameActionStreak = 0
 
-    private const val MAX_STEPS = 18
+    private const val MAX_STEPS = 50
     private val stepHistory = ArrayList<String>()
 
     private data class UiElement(
@@ -90,6 +146,8 @@ object NaboAgent {
         currentGoal = cleanGoal
         stepCount = 0
         lastApiError = ""
+        lastActionSig = ""
+        sameActionStreak = 0
         stepHistory.clear()
         running = true
         handler.removeCallbacksAndMessages(null)
@@ -131,7 +189,7 @@ object NaboAgent {
         }
 
         if (stepCount >= MAX_STEPS) {
-            stop("Max steps reached")
+            stop("Max steps ($MAX_STEPS) reached")
             return
         }
         stepCount++
@@ -156,9 +214,7 @@ object NaboAgent {
         val dm = service.resources.displayMetrics
         val uiDump = buildUiDump(currentPkg, dm.widthPixels, dm.heightPixels, elements)
 
-        val apiKey = ctx.getSharedPreferences("myai", Context.MODE_PRIVATE)
-            .getString("key", "")?.trim() ?: ""
-        if (apiKey.isEmpty()) {
+        if (ApiKeyManager.getKeys(ctx).isEmpty()) {
             stop("API Key nai")
             return
         }
@@ -170,17 +226,17 @@ object NaboAgent {
         val runBrain: (String?) -> Unit = { b64Image ->
             if (running) {
                 thread {
-                    val decision = askBrain(ctx, apiKey, currentGoal, stepCount, uiDump, stepHistory, b64Image)
+                    val decision = askBrain(ctx, currentGoal, stepCount, uiDump, stepHistory, b64Image)
                     handler.post {
                         if (!running) return@post
                         if (decision == null) {
                             val err = lastApiError.ifEmpty { "AI response error" }
                             logNote("Agent Step $stepCount Error: $err")
-                            if (stepCount >= 3) {
+                            if (stepCount >= 4) {
                                 stop("AI Error: $err")
                                 return@post
                             }
-                            handler.postDelayed({ runNextStep() }, 900L)
+                            handler.postDelayed({ runNextStep() }, 1000L)
                             return@post
                         }
                         executeDecision(ctx, service, elements, decision)
@@ -293,7 +349,20 @@ object NaboAgent {
         val thought = obj.optString("thought", "").trim()
         val action = obj.optString("action", "").trim().lowercase(Locale.ROOT)
         stepHistory.add("Step $stepCount [$action]: $thought")
-        if (stepHistory.size > 8) stepHistory.removeAt(0)
+        if (stepHistory.size > 10) stepHistory.removeAt(0)
+
+        // Stuck guard: একই অ্যাকশন পরপর ৪ বার রিপিট হলে অটো থামবে
+        val sig = "$action|${obj.optInt("id", -1)}|${obj.optString("app", "")}|${obj.optString("text", "")}"
+        if (action != "scroll_down" && action != "scroll_up" && action != "wait" && sig == lastActionSig) {
+            sameActionStreak++
+            if (sameActionStreak >= 4) {
+                stop("Same action repeated, stopped to save API")
+                return
+            }
+        } else {
+            lastActionSig = sig
+            sameActionStreak = 0
+        }
 
         var nextDelay = 600L
 
@@ -392,7 +461,6 @@ object NaboAgent {
 
     private fun askBrain(
         ctx: Context,
-        apiKey: String,
         goal: String,
         step: Int,
         uiDump: String,
@@ -421,8 +489,8 @@ RULES:
 {"thought":"short","action":"done","message":"short reply in user's language"}
 """.trimIndent()
 
-        val models = ModelManager.getModels(ctx, think = false)
-        for (model in models) {
+        val pairs = ApiKeyManager.getActivePairs(ctx, think = false)
+        for ((apiKey, model) in pairs) {
             try {
                 val url = URL("https", "generativelanguage.googleapis.com", "/v1beta/models/$model:generateContent")
                 val conn = url.openConnection() as HttpURLConnection
@@ -445,7 +513,6 @@ RULES:
                     )
                 }
 
-                // maxOutputTokens 512 করা হয়েছে যাতে thinking মডেলেও JSON না কাটে
                 val body = JSONObject()
                     .put("generationConfig", JSONObject().put("temperature", 0.1).put("maxOutputTokens", 512))
                     .put("contents", JSONArray().put(JSONObject().put("parts", parts)))
@@ -468,6 +535,7 @@ RULES:
                     }
                     lastApiError = "Invalid JSON from $model"
                 } else {
+                    if (code == 429) ApiKeyManager.markRateLimited(apiKey, model)
                     val errText = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
                     lastApiError = "HTTP $code ($model):${errText.take(80)}"
                 }
