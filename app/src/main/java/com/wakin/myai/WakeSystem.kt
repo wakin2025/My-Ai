@@ -737,35 +737,45 @@ class WakeService : Service() {
     }
 
     private fun resolveBgCommandWithAi(raw: String, onDone: (Boolean) -> Unit) {
-        val key = getSharedPreferences("myai", Context.MODE_PRIVATE).getString("key", "")?.trim() ?: ""
-        if (key.isEmpty()) {
+        val pairs = ApiKeyManager.getActivePairs(this, think = false)
+        if (pairs.isEmpty()) {
+            logToChat("note", "BG Error: API Key nai")
             onDone(false)
             return
         }
         val screenCtx = ScreenReaderHelper.getScreenSummary().take(250)
         thread {
             var json: JSONObject? = null
+            var lastErr = ""
             val prompt = """
-Fast brain for Nabo. Fix Bangla-script phonetic STT errors for Hindi/English/Banglish (e.g. "হাম নাবা মেরে"->"Humnava Mere", "চলো"->"Choo Lo", "আরিজু"->"Aarzu", "সাজবার"->"search bar", "ডুবে যাও"->"YouTube").
+You are Nabo's smart multi-language brain (auto-detect Bangla, Banglish, Hindi, Hinglish, English).
+The phone's mic may transcribe Hindi or English words phonetically in Bangla script with errors!
+Examples:
+- "ইউটিউবে হাম নাবা মেরে গানটা প্লে করো" -> {"action":"play_song","app":"youtube","song":"Humnava Mere"}
+- "ইউটিউবে চল গানটা প্লে করো" -> {"action":"play_song","app":"youtube","song":"Choo Lo"}
+- "ইউটিউবে আরিজু গানটা প্লে করো" -> {"action":"play_song","app":"youtube","song":"Aarzu"}
+- "সাজবার ওপেন কর" -> {"action":"screen_action","type":"smart_search","text":"","index":1}
+
 Screen: $screenCtx
-User: "$raw"
-Return ONLY ONE compact JSON (no markdown):
-1. Multi-step task (play song/video, search+click, message, navigate): {"action":"autonomous_task","goal":"Clear English goal"}
-2. Instant 1-tap screen action: {"action":"screen_action","type":"smart_search|open_search|submit_search|type_text|click_nth|click_send|next_reel|prev_reel|open_reels|like|comment|copy_screen|paste_text|click_call|back|home","text":"exact text in requested script","index":1}
-3. Open app only: {"action":"open_app","app":"youtube|facebook|instagram|whatsapp|messenger|chrome|settings|camera|gallery|spotify|tiktok|telegram|maps"}
-4. Call: {"action":"call_action","type":"answer|reject"}
-5. Stop mic: {"action":"stop_mic"}
-6. Short chat reply: {"action":"reply","text":"1-line reply in user's language"}
+User said: "$raw"
+
+Understand the user's TRUE intent regardless of language or STT spelling errors, and return ONLY ONE compact JSON (no markdown):
+1. Play a song/video (YouTube/Vanced/PLAYit/Spotify): {"action":"play_song","app":"youtube|playit|vanced|spotify","song":"Exact corrected song/video name"}
+2. Other multi-step phone task (send message, navigate apps, settings): {"action":"autonomous_task","goal":"Clear English instruction"}
+3. Instant 1-tap screen action: {"action":"screen_action","type":"smart_search|open_search|submit_search|type_text|click_nth|click_send|next_reel|prev_reel|open_reels|like|comment|copy_screen|paste_text|click_call|back|home","text":"exact text in requested script","index":1}
+4. Open app only: {"action":"open_app","app":"youtube|facebook|instagram|whatsapp|messenger|chrome|settings|camera|gallery|spotify|tiktok|telegram|maps"}
+5. Call: {"action":"call_action","type":"answer|reject"}
+6. Stop mic: {"action":"stop_mic"}
+7. Short chat reply: {"action":"reply","text":"1-line natural reply in user's exact language"}
 """.trimIndent()
 
-            val models = ModelManager.getModels(this, think = false)
-            for (model in models) {
+            for ((k, model) in pairs) {
                 try {
                     val url = URL("https", "generativelanguage.googleapis.com", "/v1beta/models/$model:generateContent")
                     val conn = url.openConnection() as HttpURLConnection
                     conn.requestMethod = "POST"
                     conn.setRequestProperty("Content-Type", "application/json")
-                    conn.setRequestProperty("x-goog-api-key", key)
+                    conn.setRequestProperty("x-goog-api-key", k)
                     conn.connectTimeout = 7000
                     conn.readTimeout = 11000
                     conn.doOutput = true
@@ -777,7 +787,8 @@ Return ONLY ONE compact JSON (no markdown):
                             JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt))))
                         )
                     conn.outputStream.use { it.write(body.toString().toByteArray()) }
-                    if (conn.responseCode in 200..299) {
+                    val code = conn.responseCode
+                    if (code in 200..299) {
                         val resp = conn.inputStream.bufferedReader().use { it.readText() }
                         var text = JSONObject(resp)
                             .optJSONArray("candidates")?.optJSONObject(0)
@@ -792,13 +803,20 @@ Return ONLY ONE compact JSON (no markdown):
                             json = JSONObject(text.substring(start, end + 1))
                             break
                         }
+                        lastErr = "Bad JSON ($model)"
+                    } else {
+                        if (code == 429) ApiKeyManager.markRateLimited(k, model)
+                        lastErr = "HTTP $code ($model)"
                     }
-                } catch (_: Exception) {}
+                } catch (e: Exception) {
+                    lastErr = e.javaClass.simpleName
+                }
             }
 
             handler.post {
                 val obj = json
                 if (obj == null) {
+                    if (lastErr.isNotEmpty()) logToChat("note", "BG AI Error: $lastErr")
                     onDone(false)
                     return@post
                 }
@@ -810,6 +828,18 @@ Return ONLY ONE compact JSON (no markdown):
                         logToChat("note", "Background mic stopped")
                         exitBgActiveMode(silent = false)
                         return@post
+                    }
+                    "play_song" -> {
+                        val app = obj.optString("app", "youtube").trim()
+                        val song = obj.optString("song", "").trim()
+                        if (song.isNotEmpty()) {
+                            val note = AppHelper.playSong(this, listOf(app), song)
+                            if (note.isNotEmpty()) logToChat("note", note)
+                            if (!warnNeedAccessibility()) {
+                                NaboAgent.start(this, "Click and play the matching video for '$song' on the current screen, and skip any ads", 1100L)
+                            }
+                            enteredMedia = true
+                        }
                     }
                     "autonomous_task" -> {
                         val goal = obj.optString("goal", raw).trim()
