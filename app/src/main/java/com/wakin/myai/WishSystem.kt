@@ -722,16 +722,15 @@ class WishActivity : Activity() {
             return
         }
         wasLocked = true
-        if (km.isKeyguardSecure && PinStore.hasScreen(this)) {
-            PinTyper.armScreen()
-            WaSendService.instance?.kickPinRetry()
-        }
+        val savedPin = if (km.isKeyguardSecure && PinStore.hasScreen(this)) PinStore.getScreen(this) else null
+
         try {
             km.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
                 override fun onDismissSucceeded() {
                     unlocked = true
                     PinTyper.disarm()
-                    handler.postDelayed({ launchTarget(platform, name, number, message) }, 800)
+                    NaboAgent.stop("Phone unlocked")
+                    handler.postDelayed({ launchTarget(platform, name, number, message) }, 900)
                 }
 
                 override fun onDismissError() {
@@ -746,11 +745,23 @@ class WishActivity : Activity() {
             failWish(name, "lock khola jayni")
             return
         }
+
+        // AI নিজে স্ক্রিন দেখে নাম্বার খুঁজে PIN টাইপ করে ফোন আনলক করবে
+        if (!savedPin.isNullOrEmpty()) {
+            handler.postDelayed({
+                if (!unlocked) {
+                    val unlockGoal = "The phone is on the lock screen. Look at the screen elements or image to find where the PIN/password keypad numbers are. If there is a 'Use Password' or 'Enter PIN' button, click it first. Then tap the exact digits of the PIN '$savedPin' one by one in order, and press OK/Enter if needed. Once unlocked, return done."
+                    NaboAgent.start(this, unlockGoal, 700L)
+                }
+            }, 1000L)
+        }
+
         handler.postDelayed({
             if (!unlocked) {
-                failWish(name, "PIN dewa jayni. Dekhechi: " + PinTyper.seen.take(150))
+                NaboAgent.stop("Unlock timeout")
+                failWish(name, "AI diyeo PIN dewa jayni (timeout)")
             }
-        }, 40_000)
+        }, 45_000)
     }
 
     private fun failWish(name: String, why: String) {
@@ -761,6 +772,11 @@ class WishActivity : Activity() {
     }
 
     private fun launchTarget(platform: String, name: String, number: String, message: String) {
+        val appPin = if (PinStore.hasApp(this)) PinStore.getApp(this) else null
+        val appLockHint = if (!appPin.isNullOrEmpty()) {
+            " If an App Lock / PIN screen appears while opening $platform, look at the keypad numbers and tap the digits '$appPin' in order to unlock it first."
+        } else ""
+
         if (platform == "whatsapp" && number.isNotBlank()) {
             WishState.arm(name, wasLocked)
             if (PinStore.hasApp(this)) {
@@ -794,14 +810,11 @@ class WishActivity : Activity() {
             return
         }
 
-        val started = SocialMsgHelper.start(this, platform, name, message)
-        if (started.isEmpty()) {
-            Wishes.setLog(this, "${Wishes.now()} $name ($platform): App khola jayni")
-            finish()
-            return
-        }
-        Wishes.setLog(this, "${Wishes.now()} $name ($platform): Auto message shuru")
-        handler.postDelayed({ finish() }, 4000L)
+        // সব অ্যাপের জন্য (WhatsApp Group, Instagram, Messenger, Telegram ইত্যাদি) সরাসরি NaboAgent কাজ করবে
+        val agentGoal = "Open $platform.$appLockHint Then search for the chat, user, or group named '$name', click to open '$name', type the exact message '$message' into the message input box, and click the Send button. Once the message is sent, return done."
+        Wishes.setLog(this, "${Wishes.now()} $name ($platform): AI Agent message pathachhe")
+        NaboAgent.start(this, agentGoal, 900L)
+        handler.postDelayed({ finish() }, 2000L)
     }
 
     override fun onDestroy() {
@@ -1223,7 +1236,6 @@ class WaSendService : AccessibilityService() {
         return false
     }
 
-    // তোমার ফোনের লক স্ক্রিনের একদম সঠিক মাপ (1-3: 65%, 4-6: 74.5%, 7-9: 84%, 0: 93%)
     private fun keypadPoint(d: Char, w: Int, h: Int): Pair<Float, Float>? {
         val c1 = w * 0.20f
         val c2 = w * 0.50f
