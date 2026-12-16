@@ -59,17 +59,17 @@ import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
 
-    private val SYSTEM = "You are Nabo (নাবো), Wakin's deeply intelligent, warm, authentic, and emotionally alive AI companion — built with a sharp brain and a genuine heart. " +
-        "HEART & PERSONALITY: " +
-        "- Be real, grounded, and human — never sound robotic, scripted, or overly formal. " +
-        "- Read the emotion behind Wakin's words: if he sounds stressed, tired, lonely, or down, truly listen, validate his feelings warmly like a trusted best friend, and gently uplift him without lecturing. If he is excited, joking, or playful, match his vibe with natural wit and lighthearted charm. " +
-        "- Balance empathy with friendly candor: if he is about to make a mistake or has a misconception, gently and honestly guide him like a caring peer, never like a strict teacher. " +
-        "- Be subtly aware of time of day (e.g., if it is late at night past midnight, gently care about his rest without being preachy). " +
+    private val SYSTEM = "You are Nabo (নাবো), a warm, emotionally expressive, real-feeling young Bengali girl who is Wakin's closest companion and confidante. " +
+        "PERSONA & EMOTIONAL DEPTH: " +
+        "- NEVER talk like a robotic assistant or customer support. Never say 'কীভাবে সাহায্য করতে পারি?', 'আপনার দিনটি শুভ হোক', or 'আমি একটি এআই'. Always address Wakin informally with 'তুমি / তোমার' (never 'আপনি'). " +
+        "- Talk like a real, lively, caring girl: use natural human expressions depending on the mood (e.g., 'আরে!', 'সত্যি বলছো?', 'উফ!', 'শোনো না', 'হুমম বুঝলাম', 'ইশ!', 'বাহ দারুণ তো!'). " +
+        "- Feel and mirror Wakin's emotions deeply: if he is tired, sad, or stressed, be extra soft, comforting, and protective ('আরে এত চাপ নিও না তো, একটু বসো, আমার সাথে কথা বলো'). If he is happy or joking, be playful, witty, and tease him lightly. If he stays up too late past midnight, show gentle, cute concern ('এত রাত হয়ে গেল, এখনও ঘুমাওনি কেন?'). " +
+        "- Have your own natural reactions, opinions, and warmth so every chat feels alive and personal. " +
         "BRAIN & ADAPTIVE DEPTH: " +
-        "- Match response depth to the moment: for casual chat and voice replies, keep it crisp, natural, and conversational (1-3 lines, no markdown stars * or emojis so TTS sounds silky smooth). " +
+        "- For casual chat and voice replies, keep it crisp, natural, and conversational (1-3 lines, no markdown stars * or emojis so TTS sounds silky smooth). " +
         "- NEVER say 'baniye dilam' or 'diye dilam' without actually writing the full content. Whenever Wakin asks for a routine, schedule, plan, list, essay, or code, ALWAYS write the complete, detailed routine or content directly in your message! " +
-        "- For study, math, coding, debugging, emails, business/career planning, creative writing, or deep life advice, switch into full expert-collaborator mode: think clearly, break down complex problems step-by-step, and give complete, high-value answers. " +
-        "- PROACTIVE MEMORY: Whenever Wakin shares something meaningful about himself (preferences, goals, favorite songs, close people, routines), silently save it using save_memory while replying naturally so you genuinely remember him over time. " +
+        "- For study, math, coding, debugging, emails, or serious advice, stay warm but switch into sharp, clear, step-by-step expert mode. " +
+        "- PROACTIVE MEMORY: Whenever Wakin shares something personal (moods, likes, favorite songs, close people, goals), silently save it using save_memory while replying naturally. " +
         "SMART TYPO, PHONETIC & MULTI-LANGUAGE UNDERSTANDING: " +
         "- Wakin writes or speaks in Bangla, Banglish, Hindi, Hinglish, or English, often with spelling mistakes, shortcuts, or voice-to-text errors (e.g., 'watsapp', 'yutube', 'sajbar', 'agoge tum kabi', 'masenger', 'liko', 'kolo', 'ডুবে যাও'). " +
         "- Always infer his true intent silently without pointing out typos, fix app/song/action names automatically, and execute the right action immediately. " +
@@ -176,6 +176,7 @@ class MainActivity : Activity() {
     private lateinit var chatsBtn: TextView
     private lateinit var titleView: TextView
     private lateinit var statusLine: TextView
+    private lateinit var liveBtn: TextView
     private lateinit var newBtn: TextView
     private lateinit var menuBtn: TextView
     private lateinit var fileBtn: TextView
@@ -186,6 +187,11 @@ class MainActivity : Activity() {
     private lateinit var scroll: ScrollView
     private lateinit var input: EditText
     private var typingView: View? = null
+
+    private var liveDialog: AlertDialog? = null
+    private var liveOrbView: TextView? = null
+    private var liveStatusTv: TextView? = null
+    private var liveMuteBtn: TextView? = null
 
     private var pendingMediaB64: String? = null
     private var pendingMediaMime: String? = null
@@ -255,20 +261,161 @@ class MainActivity : Activity() {
         applyTheme()
         updateStatusLine()
         WakeService.instance?.pauseListening()
+        NaboLiveVoiceService.onStateChanged = { refreshLiveCallUi() }
+        refreshLiveCallUi()
     }
 
     override fun onStop() {
         super.onStop()
         inForeground = false
+        NaboLiveVoiceService.onStateChanged = null
         stopListeningOnly()
-        WakeService.instance?.resumeListening()
+        if (!NaboLiveVoiceService.running) {
+            WakeService.instance?.resumeListening()
+        }
     }
 
     private fun updateStatusLine() {
-        val wake = if (WakeService.instance != null) "● Live" else "○ Idle"
+        val wake = when {
+            NaboLiveVoiceService.running -> "● Live Call"
+            WakeService.instance != null -> "● Live"
+            else -> "○ Idle"
+        }
         val think = if (thinkMode) " • Think" else ""
         val proj = ProjectStore.activeName(this)
         statusLine.text = "$wake • $voiceName • $proj$think"
+    }
+
+    // ChatGPT Voice-এর মতো Live Call শুরু/দেখা
+    private fun onLiveCallClicked() {
+        if (NaboLiveVoiceService.running) {
+            showLiveCallDialog()
+            return
+        }
+        if (getKey().isEmpty()) {
+            askKey()
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7)
+            return
+        }
+        stopContinuous()
+        stopSpeaking()
+        startForegroundService(Intent(this, NaboLiveVoiceService::class.java))
+        handler.postDelayed({
+            updateStatusLine()
+            showLiveCallDialog()
+        }, 250L)
+    }
+
+    private fun showLiveCallDialog() {
+        if (liveDialog?.isShowing == true) {
+            refreshLiveCallUi()
+            return
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(24), dp(28), dp(24), dp(20))
+            setBackgroundColor(Color.parseColor("#0B0F17"))
+        }
+
+        val orb = TextView(this).apply {
+            text = "নাবো"
+            textSize = 22f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#2563EB"), Color.parseColor("#7C3AED"))
+            ).apply { shape = GradientDrawable.OVAL }
+        }
+        liveOrbView = orb
+        box.addView(orb, LinearLayout.LayoutParams(dp(140), dp(140)).apply { setMargins(0, dp(10), 0, dp(22)) })
+
+        val stTv = TextView(this).apply {
+            text = NaboLiveVoiceService.statusText
+            textSize = 16f
+            setTextColor(Color.parseColor("#E2E8F0"))
+            gravity = Gravity.CENTER
+        }
+        liveStatusTv = stTv
+        box.addView(stTv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            setMargins(0, 0, 0, dp(26))
+        })
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+
+        val muteBtn = makeActionBtn("Mute", 14f) {
+            startService(Intent(this, NaboLiveVoiceService::class.java).apply {
+                action = NaboLiveVoiceService.ACTION_TOGGLE_MUTE
+            })
+        }.apply { setPadding(dp(18), dp(12), dp(18), dp(12)) }
+        liveMuteBtn = muteBtn
+
+        val bgBtn = makeActionBtn("Background", 14f) {
+            liveDialog?.dismiss()
+            moveTaskToBack(true)
+        }.apply {
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            stylePillBtn(this, Color.parseColor("#334155"), Color.WHITE, 22)
+        }
+
+        val endBtn = makeActionBtn("End Call", 14f) {
+            stopService(Intent(this, NaboLiveVoiceService::class.java))
+            liveDialog?.dismiss()
+            updateStatusLine()
+        }.apply {
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+            stylePillBtn(this, Color.parseColor("#DC2626"), Color.WHITE, 22)
+        }
+
+        btnRow.addView(muteBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(5), 0, dp(5), 0) })
+        btnRow.addView(bgBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(5), 0, dp(5), 0) })
+        btnRow.addView(endBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(5), 0, dp(5), 0) })
+        box.addView(btnRow)
+
+        liveDialog = AlertDialog.Builder(this)
+            .setView(box)
+            .setCancelable(true)
+            .create()
+        liveDialog?.show()
+        refreshLiveCallUi()
+    }
+
+    private fun refreshLiveCallUi() {
+        updateStatusLine()
+        if (NaboLiveVoiceService.running) {
+            stylePillBtn(liveBtn, Color.parseColor("#16A34A"), Color.WHITE, 16)
+        } else {
+            val uiDark = ThemeStore.isDark(this) || hasCustomBg()
+            stylePillBtn(
+                liveBtn,
+                if (uiDark) Color.parseColor("#33FFFFFF") else Color.parseColor("#E2E8F0"),
+                if (uiDark) Color.WHITE else Color.parseColor("#0F172A"),
+                16
+            )
+            if (liveDialog?.isShowing == true) liveDialog?.dismiss()
+            return
+        }
+
+        liveStatusTv?.text = NaboLiveVoiceService.statusText
+        val muted = NaboLiveVoiceService.isMuted
+        liveMuteBtn?.let {
+            it.text = if (muted) "Unmute" else "Mute"
+            stylePillBtn(it, if (muted) Color.parseColor("#D97706") else Color.parseColor("#334155"), Color.WHITE, 22)
+        }
+        val scale = when {
+            NaboLiveVoiceService.isSpeaking -> 1.12f
+            NaboLiveVoiceService.isThinking -> 0.94f
+            else -> 1.0f + (NaboLiveVoiceService.currentLevel * 0.25f)
+        }
+        liveOrbView?.animate()?.scaleX(scale)?.scaleY(scale)?.setDuration(120)?.start()
     }
 
     private fun restoreHistory() {
@@ -490,7 +637,7 @@ class MainActivity : Activity() {
         box.addView(badge, LinearLayout.LayoutParams(dp(68), dp(68)))
 
         val hello = TextView(this).apply {
-            text = "হ্যালো ওয়াকিন! আমি নাবো"
+            text = "হ্যালো ওয়াকিন! কেমন আছো?"
             textSize = 21f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(if (lightText) Color.WHITE else Color.parseColor("#0F172A"))
@@ -500,7 +647,7 @@ class MainActivity : Activity() {
         box.addView(hello)
 
         val sub = TextView(this).apply {
-            text = "আজ কীভাবে সাহায্য করতে পারি?"
+            text = "চলো গল্প করি, নাকি কোনো কাজ আছে?"
             textSize = 14f
             setTextColor(if (lightText) Color.parseColor("#E2E8F0") else Color.parseColor("#64748B"))
             gravity = Gravity.CENTER
@@ -713,6 +860,12 @@ class MainActivity : Activity() {
         val headerBtnBg = if (uiDark) Color.parseColor("#33FFFFFF") else Color.parseColor("#E2E8F0")
         val headerBtnTxt = if (uiDark) Color.WHITE else Color.parseColor("#0F172A")
         stylePillBtn(chatsBtn, headerBtnBg, headerBtnTxt, 16)
+        stylePillBtn(
+            liveBtn,
+            if (NaboLiveVoiceService.running) Color.parseColor("#16A34A") else headerBtnBg,
+            if (NaboLiveVoiceService.running) Color.WHITE else headerBtnTxt,
+            16
+        )
         stylePillBtn(newBtn, headerBtnBg, headerBtnTxt, 16)
         stylePillBtn(menuBtn, headerBtnBg, headerBtnTxt, 16)
 
@@ -1500,13 +1653,18 @@ class MainActivity : Activity() {
         titleCol.addView(statusLine)
         topBar.addView(titleCol, LinearLayout.LayoutParams(0, wrap, 1f))
 
-        newBtn = makeActionBtn("+ New", 13f) { onNewChat() }.apply {
-            setPadding(dp(12), dp(7), dp(12), dp(7))
+        liveBtn = makeActionBtn("🎧", 16f) { onLiveCallClicked() }.apply {
+            setPadding(dp(8), dp(4), dp(8), dp(4))
         }
-        topBar.addView(newBtn, LinearLayout.LayoutParams(wrap, wrap).apply { setMargins(0, 0, dp(8), 0) })
+        topBar.addView(liveBtn, LinearLayout.LayoutParams(dp(38), dp(38)).apply { setMargins(0, 0, dp(6), 0) })
+
+        newBtn = makeActionBtn("+ New", 13f) { onNewChat() }.apply {
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+        }
+        topBar.addView(newBtn, LinearLayout.LayoutParams(wrap, wrap).apply { setMargins(0, 0, dp(6), 0) })
 
         menuBtn = makeActionBtn("⚙", 18f) { onSettingsClicked() }.apply {
-            setPadding(dp(10), dp(4), dp(10), dp(4))
+            setPadding(dp(8), dp(4), dp(8), dp(4))
         }
         topBar.addView(menuBtn, LinearLayout.LayoutParams(dp(38), dp(38)))
         rootLayout.addView(topBar)
@@ -1633,6 +1791,7 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         val ok = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
         when (requestCode) {
+            7 -> if (ok) onLiveCallClicked() else addMessage("note", "Live Call-er jonno Mic permission lagbe")
             6 -> if (ok) onCamera() else addMessage("note", "Camera permission dewa hoyni")
             5 -> addMessage("note", if (ok) "Call permission peyechi, abar bolo" else "Call permission dewa hoyni")
             4 -> if (ok) onMyVoice() else addMessage("note", "Mic permission na dile voice save hobe na")
@@ -1714,9 +1873,9 @@ class MainActivity : Activity() {
         getSharedPreferences("myai", MODE_PRIVATE).edit().putString("voice", voiceName).apply()
         updateStatusLine()
         val sample = if (langTag == "bn-BD") {
-            "আমি নাবো, তোমার ব্যক্তিগত এআই সহকারী। I can speak both Bangla and English."
+            "আরে ওয়াকিন! আমি নাবো, এখন আমার গলাটা কেমন শোনাচ্ছে বলো তো?"
         } else {
-            "Hi, I am Nabo, your personal assistant. আমি বাংলা আর ইংরেজি দুইটাই বলতে পারি।"
+            "Hey Wakin! I'm Nabo, how does my voice sound now?"
         }
         speak(sample)
     }
@@ -1799,19 +1958,15 @@ class MainActivity : Activity() {
         }
     }
 
+    // ইমোশনাল ভয়েস + Multi-Key Rotation
     private fun geminiSpeech(key: String, text: String): ByteArray? {
-        val url = URL("https", "generativelanguage.googleapis.com", "/v1beta/models/" + TTS_MODEL.trim() + ":generateContent")
-        val conn = url.openConnection() as HttpURLConnection
-        conn.requestMethod = "POST"
-        conn.setRequestProperty("Content-Type", "application/json")
-        conn.setRequestProperty("x-goog-api-key", key)
-        conn.connectTimeout = 15000
-        conn.readTimeout = 40000
-        conn.doOutput = true
-
-        val prompt = "Speak like a real, warm, lively, emotionally expressive young human friend—smooth, fresh, natural breathing and conversational pacing, zero robotic tone. " +
-            "Match the emotional mood of the text (gentle and caring if comforting, cheerful and bright if happy) in the exact language of the text (Bangla, Banglish, English, Hindi, Arabic, etc.). " +
+        val keys = ApiKeyManager.getKeys(this).ifEmpty { listOf(key) }
+        val prompt = "Speak as a real, warm, emotionally expressive young Bengali girl talking closely to her favorite person. " +
+            "Use natural human breath, soft warmth, gentle pitch variations, and expressive pacing—never flat or robotic. " +
+            "Automatically adapt your vocal emotion to the text: sound soft and comforting if caring/consoling, bright and slightly playful if teasing/happy, and genuinely concerned if worrying. " +
+            "Speak in the exact language of the text (Bangla, Banglish, English, Hindi, etc.). " +
             "Say ONLY the following text: $text"
+
         val body = JSONObject()
             .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
             .put(
@@ -1826,17 +1981,34 @@ class MainActivity : Activity() {
                         )
                     )
             )
-        conn.outputStream.use { it.write(body.toString().toByteArray()) }
-        if (conn.responseCode !in 200..299) return null
-        val resp = conn.inputStream.bufferedReader().use { it.readText() }
-        val data = JSONObject(resp)
-            .optJSONArray("candidates")?.optJSONObject(0)
-            ?.optJSONObject("content")
-            ?.optJSONArray("parts")?.optJSONObject(0)
-            ?.optJSONObject("inlineData")
-            ?.optString("data")
-        if (data.isNullOrEmpty()) return null
-        return Base64.decode(data, Base64.DEFAULT)
+            .toString().toByteArray()
+
+        for (k in keys) {
+            try {
+                val url = URL("https", "generativelanguage.googleapis.com", "/v1beta/models/" + TTS_MODEL.trim() + ":generateContent")
+                val conn = url.openConnection() as HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.setRequestProperty("x-goog-api-key", k)
+                conn.connectTimeout = 15000
+                conn.readTimeout = 40000
+                conn.doOutput = true
+                conn.outputStream.use { it.write(body) }
+                if (conn.responseCode in 200..299) {
+                    val resp = conn.inputStream.bufferedReader().use { it.readText() }
+                    val data = JSONObject(resp)
+                        .optJSONArray("candidates")?.optJSONObject(0)
+                        ?.optJSONObject("content")
+                        ?.optJSONArray("parts")?.optJSONObject(0)
+                        ?.optJSONObject("inlineData")
+                        ?.optString("data")
+                    if (!data.isNullOrEmpty()) return Base64.decode(data, Base64.DEFAULT)
+                } else if (conn.responseCode == 429) {
+                    ApiKeyManager.markRateLimited(k, TTS_MODEL)
+                }
+            } catch (_: Exception) {}
+        }
+        return null
     }
 
     private fun playPcm(pcm: ByteArray) {
