@@ -23,6 +23,91 @@ object YouTubeStudioHelper {
         val noteText: String
     )
 
+    fun analyzeChannelOrVideo(
+        ctx: Context,
+        target: String,
+        screenContext: String = ""
+    ): StudioResult {
+        val pairs = ApiKeyManager.getActivePairs(ctx, think = false)
+        if (pairs.isEmpty()) {
+            return StudioResult("আগে Settings থেকে Gemini API Key সেভ করো।", "")
+        }
+
+        val cleanTarget = target.trim()
+        val primaryKey = ApiKeyManager.getPrimaryKey(ctx)
+
+        // চ্যানেলের নাম বা লিংক দিলে গুগল থেকে লাইভ ডেটা খুঁজবে
+        val webInfo = if (cleanTarget.isNotEmpty() && primaryKey.isNotEmpty()) {
+            try {
+                LiveSearchHelper.search(ctx, primaryKey, "YouTube channel $cleanTarget videos views subscribers niche")
+            } catch (_: Exception) {
+                ""
+            }
+        } else ""
+
+        val prompt = """
+You are an expert YouTube Growth Strategist & Analytics Auditor helping Wakin grow his YouTube channel fast and reach monetization (1,000 subscribers + 4,000 watch hours or 10M Shorts views) safely.
+
+Target Channel / Video / Question: "${cleanTarget.ifEmpty { "User's current YT Studio screen" }}"
+Live Phone Screen Data (if YT Studio is open): "${screenContext.take(700)}"
+Live Web Search Data: "${webInfo.take(900)}"
+
+Analyze the available data carefully and write a clear, practical, motivating audit in natural Bangla (no markdown stars * or messy symbols):
+1. কোথায় ভুল হচ্ছে (Diagnosis): টাইটেল, থাম্বনেইল (CTR), প্রথম ৩ সেকেন্ডের হুক, বা রিটেনশনে ঠিক কী সমস্যা আছে।
+2. দ্রুত ভিউ ও সাবস্ক্রাইবার বাড়ানোর ৩টি ফিক্স (Actionable Fixes): এখনই কোন ৩টি পরিবর্তন করলে ভিউ বাড়বে।
+3. পরের ৩টি ভাইরাল ভিডিও আইডিয়া (Next 3 Topics): এই চ্যানেলের জন্য সেরা ৩টি টপিক ও ক্লিকেবল টাইটেল, যেগুলো দিয়ে পরের ভিডিও বানালে দ্রুত গ্রো করবে।
+
+Keep it sharp, honest, and directly actionable. End by asking which of the 3 topics Wakin wants Nabo to turn into a full video pack right now.
+""".trimIndent()
+
+        var report = ""
+        for ((k, model) in pairs) {
+            try {
+                val url = URL("https", "generativelanguage.googleapis.com", "/v1beta/models/$model:generateContent")
+                val conn = url.openConnection() as HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.setRequestProperty("x-goog-api-key", k)
+                conn.connectTimeout = 15000
+                conn.readTimeout = 45000
+                conn.doOutput = true
+
+                val body = JSONObject()
+                    .put("generationConfig", JSONObject().put("temperature", 0.65).put("maxOutputTokens", 2048))
+                    .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
+                conn.outputStream.use { it.write(body.toString().toByteArray()) }
+
+                val code = conn.responseCode
+                if (code in 200..299) {
+                    val resp = conn.inputStream.bufferedReader().use { it.readText() }
+                    val txt = JSONObject(resp)
+                        .optJSONArray("candidates")?.optJSONObject(0)
+                        ?.optJSONObject("content")
+                        ?.optJSONArray("parts")?.optJSONObject(0)
+                        ?.optString("text", "")?.replace("*", "")?.trim() ?: ""
+                    if (txt.isNotEmpty()) {
+                        ModelManager.markWorking(ctx, model, think = false)
+                        report = txt
+                        break
+                    }
+                } else if (code == 429) {
+                    ApiKeyManager.markRateLimited(k, model)
+                }
+            } catch (_: Exception) {}
+        }
+
+        if (report.isEmpty()) {
+            return StudioResult("এখন চ্যানেল অ্যানালাইসিস করা যায়নি, একটু পর আবার চেষ্টা করো।", "")
+        }
+
+        val stamp = (System.currentTimeMillis() % 10000).toString()
+        val path = saveDownloadFile(ctx, "YT_Audit_$stamp.txt", "text/plain", report.toByteArray(Charsets.UTF_8))
+        CanvasHelper.update("YT_Audit", report)
+
+        val note = "YT Audit Saved: $path (Canvas-e dekha jabe)"
+        return StudioResult(report, note)
+    }
+
     fun createVideoPack(
         ctx: Context,
         topic: String,
@@ -115,7 +200,6 @@ Return ONLY ONE valid JSON object (no markdown, no backticks) with these exact k
         val safeBase = topic.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").ifBlank { "YT_Video" }.take(24)
         val stamp = (System.currentTimeMillis() % 10000).toString()
 
-        // ১) স্ক্রিপ্ট ও SEO ফাইল সেভ
         val fullDoc = buildString {
             append("TITLE:\n").append(title).append("\n\n")
             append("3-SECOND HOOK:\n").append(hook).append("\n\n")
@@ -128,7 +212,6 @@ Return ONLY ONE valid JSON object (no markdown, no backticks) with these exact k
         val scriptPath = saveDownloadFile(ctx, "${safeBase}_Script_$stamp.txt", "text/plain", fullDoc.toByteArray(Charsets.UTF_8))
         CanvasHelper.update("YT_$safeBase", fullDoc)
 
-        // ২) রেডি ভয়েসওভার (.wav) সেভ
         val voiceName = ctx.getSharedPreferences("myai", Context.MODE_PRIVATE).getString("voice", "Aoede") ?: "Aoede"
         val pcm = generateVoiceoverPcm(ctx, voiceName, voiceover.take(1200))
         val audioPath = if (pcm != null) {
@@ -136,7 +219,6 @@ Return ONLY ONE valid JSON object (no markdown, no backticks) with these exact k
             saveDownloadFile(ctx, "${safeBase}_Voice_$stamp.wav", "audio/wav", wav)
         } else ""
 
-        // ৩) থাম্বনেইল + সিন ছবি গ্যালারিতে সেভ
         val primaryKey = ApiKeyManager.getPrimaryKey(ctx)
         var imgCount = 0
         if (primaryKey.isNotEmpty()) {
