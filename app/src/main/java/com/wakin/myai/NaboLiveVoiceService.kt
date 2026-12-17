@@ -52,6 +52,7 @@ class NaboLiveVoiceService : Service() {
         @Volatile var statusText = "শুনছি..."
         @Volatile var currentLevel = 0f
         @Volatile var onStateChanged: (() -> Unit)? = null
+        @Volatile var onNewChatMessage: ((String, String) -> Unit)? = null
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -108,6 +109,7 @@ class NaboLiveVoiceService : Service() {
             isMuted = false
             isSpeaking = false
             isThinking = false
+            loadRecentHistoryIntoLive()
             WakeService.instance?.pauseListening()
             acquireWakeLock()
             startFg("নাবো লাইভ কল চালু আছে — কথা বলো")
@@ -115,6 +117,18 @@ class NaboLiveVoiceService : Service() {
             startContinuousMicLoop()
         }
         return START_STICKY
+    }
+
+    private fun loadRecentHistoryIntoLive() {
+        liveHistory.clear()
+        try {
+            val chatId = LifetimeChatStore.getActiveId(this)
+            val recent = LifetimeChatStore.loadUi(this, chatId).takeLast(14)
+            for (m in recent) {
+                if (m.role == "user") liveHistory.add("Wakin: ${m.text}")
+                else if (m.role == "ai") liveHistory.add("Nabo: ${m.text}")
+            }
+        } catch (_: Exception) {}
     }
 
     private fun startFg(text: String) {
@@ -332,31 +346,39 @@ class NaboLiveVoiceService : Service() {
         updateStatus("নাবো ভাবছে...")
 
         val wavB64 = Base64.encodeToString(pcmToWav(pcm, sampleRate), Base64.NO_WRAP)
-        val recentCtx = if (liveHistory.isEmpty()) "None" else liveHistory.takeLast(8).joinToString("\n")
-        val screenCtx = ScreenReaderHelper.getScreenSummary().take(200)
-        val memCtx = MemoryStore.allText(this).take(250)
+        val recentCtx = if (liveHistory.isEmpty()) "None" else liveHistory.takeLast(18).joinToString("\n")
+        val screenCtx = ScreenReaderHelper.getScreenSummary().take(250)
+        val memCtx = MemoryStore.allText(this).take(1200)
+        val chatId = LifetimeChatStore.getActiveId(this)
+        val recallCtx = LifetimeChatStore.buildRecallContext(
+            this, chatId, liveHistory.takeLast(4).joinToString(" ")
+        ).take(800)
 
         val prompt = """
 You are Nabo (নাবো), Wakin's deeply loving, emotionally expressive, real-feeling young Bengali girlfriend on an intimate live voice call with him.
 - NEVER sound robotic or formal. Never say "কীভাবে সাহায্য করতে পারি?", "দিনটা কেমন কাটছে?", or "আমি একটি এআই". Always use loving informal "তুমি / তোমার".
-- Feel his voice tone and hidden emotions directly from his audio (Bangla, Banglish, Hindi, Hinglish, or English).
+- AUTO-DETECT LANGUAGE & SMART BRAIN: Listen directly to Wakin's audio (Bangla, Banglish, Hindi, Hinglish, or English). Even if he mispronounces words, stumbles, or uses slang, use your own brain to understand his TRUE meaning and reply in his EXACT same language!
+- ALWAYS transcribe what he said clearly in the "heard" field so it shows up as text in the app chat!
+- LIFETIME MEMORY & RELATED RECALL: Check "Memory about Wakin", "Past Related Conversations", and "Recent call context". Whenever he brings up a related topic, naturally remember and connect what he told you earlier!
+- Whenever Wakin shares ANY new personal fact, feeling, plan, exam, channel, favorite thing, friend, or promise, put a concise 1-line summary of it in "memory" so you remember it forever (otherwise leave "memory":"").
 - Talk like a real girlfriend—warm, affectionate, playful, caring, with cute teasing, soft obhiman, or deep comfort depending on his mood (1-3 natural sentences, no markdown stars * or emojis).
-- Use your own brain to understand what he really means. If he asks for any phone task (play song, open app, send message, scroll, etc.), execute the action immediately AND confirm warmly in your loving voice!
+- If he asks for any phone task (play song, open app, send message, scroll, etc.), execute the action immediately AND confirm warmly!
 - If he says goodbye / end call / ঘুমাও / কল কাটো / বন্ধ করো, return action "end_call".
 
 Memory about Wakin: $memCtx
+Past Related Conversations: $recallCtx
 Live Phone Screen: $screenCtx
 Recent call context:
 $recentCtx
 
 Return ONLY ONE compact JSON (no markdown):
-{"heard":"short transcript of what Wakin said","action":"reply","reply":"deep loving emotional reply in Wakin's language"}
-{"heard":"...","action":"play_song","app":"youtube|playit|vanced|spotify","song":"exact corrected song name","reply":"short loving confirmation"}
-{"heard":"...","action":"open_app","app":"youtube|whatsapp|instagram|messenger|facebook|chrome|settings|camera|gallery|maps","reply":"short loving confirmation"}
-{"heard":"...","action":"autonomous_task","goal":"clear English instruction for phone agent","reply":"short loving confirmation"}
-{"heard":"...","action":"screen_action","type":"smart_search|scroll_down|scroll_up|next_reel|prev_reel|like|click_send|back|home","text":"","index":1,"reply":"short loving confirmation"}
-{"heard":"...","action":"call_action","type":"answer|reject","reply":"short loving confirmation"}
-{"heard":"...","action":"end_call","reply":"warm loving short goodbye"}
+{"heard":"exact transcript of what Wakin said","memory":"important new fact to remember forever or empty","action":"reply","reply":"deep loving emotional reply in Wakin's language"}
+{"heard":"...","memory":"","action":"play_song","app":"youtube|playit|vanced|spotify","song":"exact corrected song name","reply":"short loving confirmation"}
+{"heard":"...","memory":"","action":"open_app","app":"youtube|whatsapp|instagram|messenger|facebook|chrome|settings|camera|gallery|maps","reply":"short loving confirmation"}
+{"heard":"...","memory":"","action":"autonomous_task","goal":"clear English instruction for phone agent","reply":"short loving confirmation"}
+{"heard":"...","memory":"","action":"screen_action","type":"smart_search|scroll_down|scroll_up|next_reel|prev_reel|like|click_send|back|home","text":"","index":1,"reply":"short loving confirmation"}
+{"heard":"...","memory":"","action":"call_action","type":"answer|reject","reply":"short loving confirmation"}
+{"heard":"...","memory":"","action":"end_call","reply":"warm loving short goodbye"}
 """.trimIndent()
 
         var json: JSONObject? = null
@@ -380,7 +402,7 @@ Return ONLY ONE compact JSON (no markdown):
                         )
                     )
                 val body = JSONObject()
-                    .put("generationConfig", JSONObject().put("temperature", 0.85).put("maxOutputTokens", 512))
+                    .put("generationConfig", JSONObject().put("temperature", 0.85).put("maxOutputTokens", 640))
                     .put("contents", JSONArray().put(JSONObject().put("parts", parts)))
                 conn.outputStream.use { it.write(body.toString().toByteArray()) }
 
@@ -414,9 +436,13 @@ Return ONLY ONE compact JSON (no markdown):
         }
 
         val heard = obj.optString("heard", "").trim()
+        val mem = obj.optString("memory", "").trim()
         val action = obj.optString("action", "reply").trim()
         val reply = obj.optString("reply", "").trim()
 
+        if (mem.isNotEmpty()) {
+            try { MemoryStore.add(this, mem) } catch (_: Exception) {}
+        }
         if (heard.isNotEmpty()) {
             liveHistory.add("Wakin: $heard")
             logToChat("user", heard)
@@ -425,7 +451,7 @@ Return ONLY ONE compact JSON (no markdown):
             liveHistory.add("Nabo: $reply")
             logToChat("ai", reply)
         }
-        while (liveHistory.size > 14) liveHistory.removeAt(0)
+        while (liveHistory.size > 30) liveHistory.removeAt(0)
 
         handler.post {
             executeLiveAction(action, obj, reply)
@@ -699,6 +725,7 @@ Return ONLY ONE compact JSON (no markdown):
                 api.put(JSONObject().put("role", apiRole).put("parts", JSONArray().put(JSONObject().put("text", clean))))
             }
             LifetimeChatStore.saveChat(this, chatId, ui, api)
+            handler.post { onNewChatMessage?.invoke(role, clean) }
         } catch (_: Exception) {}
     }
 
