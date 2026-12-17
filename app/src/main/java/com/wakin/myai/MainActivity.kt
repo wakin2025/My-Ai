@@ -157,6 +157,7 @@ class MainActivity : Activity() {
             "PDF ba TXT file baniye save korte bolle create_file call koro. " +
             "YouTube video ba Shorts banate bolle (script, voiceover audio, scene images, thumbnail, SEO shoho) OBOSHOI create_youtube_pack call koro. " +
             "YouTube channel, video, ba YT Studio analytics analysis kore vul ber korte o view/subscriber baranor plan dite bolle OBOSHOI analyze_youtube_channel call koro. " +
+            "User jodi Nabo-r nijer somosha, bug, health check, ba ki improve/add korle aro bhalo hobe jiggesh kore, tahole OBOSHOI diagnose_nabo call koro. " +
             "Google Calendar-e event add korte add_calendar_event, Gmail-e email likhte compose_email, " +
             "Google Drive-e file khujte open_drive, ar Google Maps-e rasta ba jayga dekhte maps_navigate call koro. " +
             "play_song call korar shomoy user jei gaan-er kotha boleche OBOSHOI exact corrected gaan-er naam-tai song parameter-e dibe. " +
@@ -278,7 +279,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // লাইভ কল বা ব্যাকগ্রাউন্ড মাইকের কথা সাথে সাথে চ্যাট স্ক্রিনে দেখানো
     private fun appendExternalMessage(role: String, text: String) {
         val clean = text.trim()
         if (clean.isEmpty()) return
@@ -1444,6 +1444,7 @@ class MainActivity : Activity() {
                     }
                 }
             } catch (e: Exception) {
+                NaboDiagnostics.logError(this, "MediaChat", e.message ?: "Unknown error")
                 removeFromHistory(userMsg)
                 runOnUiThread {
                     showTypingIndicator(false)
@@ -2198,6 +2199,7 @@ class MainActivity : Activity() {
                     }
                 }
             } catch (e: Exception) {
+                NaboDiagnostics.logError(this, "Chat", e.message ?: "Unknown error")
                 removeFromHistory(userMsg)
                 runOnUiThread {
                     showTypingIndicator(false)
@@ -2669,6 +2671,11 @@ class MainActivity : Activity() {
                 val res = YouTubeStudioHelper.analyzeChannelOrVideo(this, target, screen)
                 Pair(res.replyText, res.noteText)
             }
+            "diagnose_nabo" -> {
+                val q = a.optString("question", lastUserText).trim()
+                val res = NaboDiagnostics.runSelfDiagnosis(this, q)
+                Pair(res.replyText, res.noteText)
+            }
             "add_calendar_event" -> {
                 val title = a.optString("title", "Event").ifBlank { "Event" }
                 GoogleAppsHelper.addCalendarEvent(this, title, a.optInt("hour", 10), a.optInt("minute", 0), a.optInt("days_from_now", 0))
@@ -2813,6 +2820,7 @@ class MainActivity : Activity() {
             .put(fn("create_file", "Create PDF or TXT file", JSONObject().put("title", JSONObject().put("type", "STRING")).put("content", JSONObject().put("type", "STRING")).put("format", JSONObject().put("type", "STRING")).put("reply", reply), listOf("title", "content", "format", "reply")))
             .put(fn("create_youtube_pack", "Generate complete YouTube video/Shorts production pack: viral script, SEO tags, ready WAV voiceover audio, thumbnail and scene images saved to phone", JSONObject().put("topic", JSONObject().put("type", "STRING").put("description", "Video topic")).put("format", JSONObject().put("type", "STRING").put("description", "shorts or long")).put("language", JSONObject().put("type", "STRING").put("description", "Bangla, English, or Hindi")).put("reply", reply), listOf("topic", "reply")))
             .put(fn("analyze_youtube_channel", "Audit a YouTube channel, video, or live YT Studio screen to find mistakes, fix low views/subscribers, and suggest the next 3 viral video topics", JSONObject().put("target", JSONObject().put("type", "STRING").put("description", "Channel name, @handle, video title, or empty to audit live YT Studio screen")).put("reply", reply), listOf("reply")))
+            .put(fn("diagnose_nabo", "Inspect Nabo's own app health, permissions, services, and recent errors; explain what is broken, how to fix it, and suggest smart improvements", JSONObject().put("question", JSONObject().put("type", "STRING").put("description", "User's question about Nabo's issues or improvements")).put("reply", reply), listOf("reply")))
             .put(fn("add_calendar_event", "Add Google Calendar event", JSONObject().put("title", JSONObject().put("type", "STRING")).put("hour", hour).put("minute", minute).put("days_from_now", JSONObject().put("type", "INTEGER")).put("reply", reply), listOf("title", "reply")))
             .put(fn("compose_email", "Compose Gmail email", JSONObject().put("to", JSONObject().put("type", "STRING")).put("subject", JSONObject().put("type", "STRING")).put("body", JSONObject().put("type", "STRING")).put("reply", reply), listOf("subject", "body", "reply")))
             .put(fn("maps_navigate", "Open Google Maps or directions", JSONObject().put("place", JSONObject().put("type", "STRING")).put("navigate", JSONObject().put("type", "BOOLEAN")).put("reply", reply), listOf("place", "reply")))
