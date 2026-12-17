@@ -156,6 +156,7 @@ class MainActivity : Activity() {
             "Interactive website, mini app, calculator, chart ba HTML diagram banate bolle create_artifact call koro. " +
             "Notun chhobi / logo / art banate bolle generate_image call koro (English-e detailed prompt dao). " +
             "PDF ba TXT file baniye save korte bolle create_file call koro. " +
+            "YouTube video ba Shorts banate bolle (script, voiceover audio, scene images, thumbnail, SEO shoho) OBOSHOI create_youtube_pack call koro. " +
             "Google Calendar-e event add korte add_calendar_event, Gmail-e email likhte compose_email, " +
             "Google Drive-e file khujte open_drive, ar Google Maps-e rasta ba jayga dekhte maps_navigate call koro. " +
             "play_song call korar shomoy user jei gaan-er kotha boleche OBOSHOI exact corrected gaan-er naam-tai song parameter-e dibe. " +
@@ -286,7 +287,6 @@ class MainActivity : Activity() {
         statusLine.text = "$wake • $voiceName • $proj$think"
     }
 
-    // ChatGPT Voice-এর মতো Live Call শুরু/দেখা
     private fun onLiveCallClicked() {
         if (NaboLiveVoiceService.running) {
             showLiveCallDialog()
@@ -1958,7 +1958,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // ইমোশনাল ভয়েস + Multi-Key Rotation
     private fun geminiSpeech(key: String, text: String): ByteArray? {
         val keys = ApiKeyManager.getKeys(this).ifEmpty { listOf(key) }
         val prompt = "Speak as a real, warm, emotionally expressive young Bengali girl talking closely to her favorite person. " +
@@ -2625,6 +2624,16 @@ class MainActivity : Activity() {
                     Pair("ফাইলটা বানিয়ে সেভ করে দিয়েছি।", "File saved: $path")
                 }
             }
+            "create_youtube_pack" -> {
+                val topic = a.optString("topic", "").trim()
+                val fmt = a.optString("format", "shorts").trim()
+                val lang = a.optString("language", "Bangla").trim()
+                if (topic.isEmpty()) Pair("কোন টপিকের ওপর ইউটিউব ভিডিও বানাতে হবে বলো।", "")
+                else {
+                    val res = YouTubeStudioHelper.createVideoPack(this, topic, fmt, lang)
+                    Pair(res.replyText, res.noteText)
+                }
+            }
             "add_calendar_event" -> {
                 val title = a.optString("title", "Event").ifBlank { "Event" }
                 GoogleAppsHelper.addCalendarEvent(this, title, a.optInt("hour", 10), a.optInt("minute", 0), a.optInt("days_from_now", 0))
@@ -2767,6 +2776,7 @@ class MainActivity : Activity() {
             .put(fn("create_artifact", "Create interactive HTML/CSS/JS live preview", JSONObject().put("title", JSONObject().put("type", "STRING")).put("html", JSONObject().put("type", "STRING")).put("reply", reply), listOf("title", "html", "reply")))
             .put(fn("generate_image", "Generate an image and save to gallery", JSONObject().put("prompt", JSONObject().put("type", "STRING")).put("reply", reply), listOf("prompt", "reply")))
             .put(fn("create_file", "Create PDF or TXT file", JSONObject().put("title", JSONObject().put("type", "STRING")).put("content", JSONObject().put("type", "STRING")).put("format", JSONObject().put("type", "STRING")).put("reply", reply), listOf("title", "content", "format", "reply")))
+            .put(fn("create_youtube_pack", "Generate complete YouTube video/Shorts production pack: viral script, SEO tags, ready WAV voiceover audio, thumbnail and scene images saved to phone", JSONObject().put("topic", JSONObject().put("type", "STRING").put("description", "Video topic")).put("format", JSONObject().put("type", "STRING").put("description", "shorts or long")).put("language", JSONObject().put("type", "STRING").put("description", "Bangla, English, or Hindi")).put("reply", reply), listOf("topic", "reply")))
             .put(fn("add_calendar_event", "Add Google Calendar event", JSONObject().put("title", JSONObject().put("type", "STRING")).put("hour", hour).put("minute", minute).put("days_from_now", JSONObject().put("type", "INTEGER")).put("reply", reply), listOf("title", "reply")))
             .put(fn("compose_email", "Compose Gmail email", JSONObject().put("to", JSONObject().put("type", "STRING")).put("subject", JSONObject().put("type", "STRING")).put("body", JSONObject().put("type", "STRING")).put("reply", reply), listOf("subject", "body", "reply")))
             .put(fn("maps_navigate", "Open Google Maps or directions", JSONObject().put("place", JSONObject().put("type", "STRING")).put("navigate", JSONObject().put("type", "BOOLEAN")).put("reply", reply), listOf("place", "reply")))
