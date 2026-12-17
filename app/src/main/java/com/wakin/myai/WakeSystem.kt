@@ -155,6 +155,43 @@ object VoskFiles {
     }
 
     private fun download(url: URL, out: File) {
+        var lastErr: Exception? = null
+        for (attempt in 1..6) {
+            try {
+                val existing = if (out.exists()) out.length() else 0L
+                val conn = url.openConnection() as HttpURLConnection
+                conn.connectTimeout = 30000
+                conn.readTimeout = 45000
+                conn.instanceFollowRedirects = true
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0")
+                if (existing > 0L) {
+                    conn.setRequestProperty("Range", "bytes=$existing-")
+                }
+                val code = conn.responseCode
+                val append = (code == 206 && existing > 0L)
+                if (code !in 200..299 && code != 206) {
+                    throw Exception("HTTP $code")
+                }
+                conn.inputStream.use { inp ->
+                    java.io.FileOutputStream(out, append).use { o ->
+                        val buf = ByteArray(16384)
+                        while (true) {
+                            val n = inp.read(buf)
+                            if (n <= 0) break
+                            o.write(buf, 0, n)
+                        }
+                    }
+                }
+                return
+            } catch (e: Exception) {
+                lastErr = e
+                try { Thread.sleep(2000L * attempt) } catch (_: Exception) {}
+            }
+        }
+        throw (lastErr ?: Exception("Download failed"))
+    }
+
+    private fun download(url: URL, out: File) {
         val conn = url.openConnection() as HttpURLConnection
         conn.connectTimeout = 45000
         conn.readTimeout = 180000
