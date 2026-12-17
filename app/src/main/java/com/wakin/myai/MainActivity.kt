@@ -189,6 +189,7 @@ class MainActivity : Activity() {
     private lateinit var scroll: ScrollView
     private lateinit var input: EditText
     private var typingView: View? = null
+    private lateinit var taskBadge: TextView
 
     private var liveDialog: AlertDialog? = null
     private var liveOrbView: TextView? = null
@@ -266,6 +267,9 @@ class MainActivity : Activity() {
         NaboLiveVoiceService.onStateChanged = { refreshLiveCallUi() }
         NaboLiveVoiceService.onNewChatMessage = { role, text -> appendExternalMessage(role, text) }
         refreshLiveCallUi()
+        NaboTaskService.onProgressChanged = { refreshTaskBadge() }
+        NaboTaskService.onTaskMessage = { role, text -> appendExternalMessage(role, text) }
+        refreshTaskBadge()
     }
 
     override fun onStop() {
@@ -273,9 +277,20 @@ class MainActivity : Activity() {
         inForeground = false
         NaboLiveVoiceService.onStateChanged = null
         NaboLiveVoiceService.onNewChatMessage = null
+        NaboTaskService.onProgressChanged = null
+        NaboTaskService.onTaskMessage = null
         stopListeningOnly()
         if (!NaboLiveVoiceService.running) {
             WakeService.instance?.resumeListening()
+        }
+    }
+
+    private fun refreshTaskBadge() {
+        if (NaboTaskService.running) {
+            taskBadge.text = "⏳ ${NaboTaskService.percent}% • ${NaboTaskService.etaText}"
+            taskBadge.visibility = View.VISIBLE
+        } else {
+            taskBadge.visibility = View.GONE
         }
     }
 
@@ -1765,6 +1780,24 @@ class MainActivity : Activity() {
         rootLayout.addView(bottomWrapper)
 
         outerFrame.addView(rootLayout, FrameLayout.LayoutParams(match, match))
+
+        taskBadge = TextView(this).apply {
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(Color.parseColor("#E61D4ED8"))
+            }
+        }
+        val badgeLp = FrameLayout.LayoutParams(wrap, wrap).apply {
+            gravity = Gravity.TOP or Gravity.END
+            setMargins(0, dp(74), dp(12), 0)
+        }
+        outerFrame.addView(taskBadge, badgeLp)
+
         setContentView(outerFrame)
     }
 
@@ -2661,8 +2694,8 @@ class MainActivity : Activity() {
                 val lang = a.optString("language", "Bangla").trim()
                 if (topic.isEmpty()) Pair("কোন টপিকের ওপর ইউটিউব ভিডিও বানাতে হবে বলো।", "")
                 else {
-                    val res = YouTubeStudioHelper.createVideoPack(this, topic, fmt, lang)
-                    Pair(res.replyText, res.noteText)
+                    NaboTaskService.startYouTubePack(this, topic, fmt, lang)
+                    Pair("ঠিক আছে জান, ব্যাকগ্রাউন্ডে তোমার '$topic' স্টোরি ভিডিও প্যাক বানানো শুরু করেছি! স্ক্রিন অফ থাকলেও কাজ চলবে, কোণায় আর নোটিফিকেশনে পার্সেন্টেজ দেখতে পাবে।", "Background Task Started: $topic")
                 }
             }
             "analyze_youtube_channel" -> {
