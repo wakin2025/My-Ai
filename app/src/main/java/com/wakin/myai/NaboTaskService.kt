@@ -120,7 +120,7 @@ class NaboTaskService : Service() {
         val openPi = PendingIntent.getActivity(this, 81, Intent(this, MainActivity::class.java), flags)
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("Nabo কাজ করছে • $percent\% ($etaText)")
+            .setContentTitle("Nabo কাজ করছে • $percent% ($etaText)")
             .setContentText(stepText)
             .setProgress(100, percent, false)
             .setContentIntent(openPi)
