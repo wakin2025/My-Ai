@@ -38,6 +38,7 @@ import org.vosk.SpeakerModel
 import org.vosk.android.RecognitionListener as VoskListener
 import org.vosk.android.SpeechService
 import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
@@ -168,12 +169,16 @@ object VoskFiles {
                     conn.setRequestProperty("Range", "bytes=$existing-")
                 }
                 val code = conn.responseCode
+                if (code == 416) {
+                    out.delete()
+                    continue
+                }
                 val append = (code == 206 && existing > 0L)
                 if (code !in 200..299 && code != 206) {
                     throw Exception("HTTP $code")
                 }
                 conn.inputStream.use { inp ->
-                    java.io.FileOutputStream(out, append).use { o ->
+                    FileOutputStream(out, append).use { o ->
                         val buf = ByteArray(16384)
                         while (true) {
                             val n = inp.read(buf)
@@ -189,16 +194,6 @@ object VoskFiles {
             }
         }
         throw (lastErr ?: Exception("Download failed"))
-    }
-
-    private fun download(url: URL, out: File) {
-        val conn = url.openConnection() as HttpURLConnection
-        conn.connectTimeout = 45000
-        conn.readTimeout = 180000
-        conn.instanceFollowRedirects = true
-        conn.inputStream.use { inp ->
-            out.outputStream().use { o -> inp.copyTo(o) }
-        }
     }
 
     private fun unzip(zipFile: File, destDir: File) {
