@@ -1,0 +1,344 @@
+package com.wakin.myai
+
+import android.content.ContentValues
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.media.MediaMuxer
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import java.io.File
+import java.io.FileInputStream
+
+object VideoMakerHelper {
+
+    fun createMp4(
+        ctx: Context,
+        bitmaps: List<Bitmap>,
+        pcmAudio: ByteArray?,
+        captionText: String,
+        isShorts: Boolean,
+        fileNameBase: String,
+        onProgress: ((Int, String, Int) -> Unit)? = null
+    ): String {
+        if (bitmaps.isEmpty()) return ""
+
+        val width = if (isShorts) 720 else 1280
+        val height = if (isShorts) 1280 else 720
+        val fps = 15
+        val sampleRate = 24000
+
+        val audioDurationSec = if (pcmAudio != null && pcmAudio.isNotEmpty()) {
+            (pcmAudio.size / (sampleRate * 2.0)).coerceAtLeast(4.0)
+        } else {
+            (bitmaps.size * 4.5).coerceAtLeast(10.0)
+        }
+        val totalFrames = (audioDurationSec * fps).toInt().coerceIn(fps * 4, fps * 180)
+        val captionChunks = splitCaptions(captionText)
+
+        val tempFile = File(ctx.cacheDir, "${fileNameBase}.mp4")
+        if (tempFile.exists()) tempFile.delete()
+
+        var videoCodec: MediaCodec? = null
+        var audioCodec: MediaCodec? = null
+        var muxer: MediaMuxer? = null
+        var muxerStarted = false
+
+        try {
+            val vFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                setInteger(MediaFormat.KEY_BIT_RATE, 2_800_000)
+                setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            }
+            videoCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            videoCodec.configure(vFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            val inputSurface = videoCodec.createInputSurface()
+            videoCodec.start()
+
+            val hasAudio = pcmAudio != null && pcmAudio.size > 100
+            if (hasAudio) {
+                val aFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, 1).apply {
+                    setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                    setInteger(MediaFormat.KEY_BIT_RATE, 64_000)
+                    setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
+                }
+                audioCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+                audioCodec.configure(aFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                audioCodec.start()
+            }
+
+            muxer = MediaMuxer(tempFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            var vTrack = -1
+            var aTrack = -1
+            var vOutFrame = 0L
+
+            val vInfo = MediaCodec.BufferInfo()
+            val aInfo = MediaCodec.BufferInfo()
+            val pendingVideo = ArrayList<Pair<ByteArray, MediaCodec.BufferInfo>>()
+            val pendingAudio = ArrayList<Pair<ByteArray, MediaCodec.BufferInfo>>()
+
+            fun tryStartMuxer() {
+                if (muxerStarted) return
+                val ready = vTrack >= 0 && (!hasAudio || aTrack >= 0)
+                if (ready) {
+                    muxer.start()
+                    muxerStarted = true
+                    for ((bytes, bi) in pendingVideo) {
+                        muxer.writeSampleData(vTrack, java.nio.ByteBuffer.wrap(bytes), bi)
+                    }
+                    pendingVideo.clear()
+                    for ((bytes, bi) in pendingAudio) {
+                        muxer.writeSampleData(aTrack, java.nio.ByteBuffer.wrap(bytes), bi)
+                    }
+                    pendingAudio.clear()
+                }
+            }
+
+            fun drainVideo(eos: Boolean) {
+                if (eos) videoCodec.signalEndOfInputStream()
+                while (true) {
+                    val idx = videoCodec.dequeueOutputBuffer(vInfo, if (eos) 10_000L else 0L)
+                    if (idx == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                        if (!eos) break
+                    } else if (idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        if (vTrack < 0) {
+                            vTrack = muxer.addTrack(videoCodec.outputFormat)
+                            tryStartMuxer()
+                        }
+                    } else if (idx >= 0) {
+                        val buf = videoCodec.getOutputBuffer(idx)
+                        if (buf != null && vInfo.size > 0 && (vInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                            buf.position(vInfo.offset)
+                            buf.limit(vInfo.offset + vInfo.size)
+                            val copyInfo = MediaCodec.BufferInfo().apply {
+                                offset = 0
+                                size = vInfo.size
+                                flags = vInfo.flags
+                                presentationTimeUs = vOutFrame * (1_000_000L / fps)
+                            }
+                            vOutFrame++
+                            if (muxerStarted) {
+                                muxer.writeSampleData(vTrack, buf, copyInfo)
+                            } else {
+                                val arr = ByteArray(vInfo.size)
+                                buf.get(arr)
+                                pendingVideo.add(arr to copyInfo)
+                            }
+                        }
+                        videoCodec.releaseOutputBuffer(idx, false)
+                        if ((vInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
+                    }
+                }
+            }
+
+            fun drainAudio(eos: Boolean) {
+                val ac = audioCodec ?: return
+                while (true) {
+                    val idx = ac.dequeueOutputBuffer(aInfo, if (eos) 10_000L else 0L)
+                    if (idx == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                        if (!eos) break
+                    } else if (idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        if (aTrack < 0) {
+                            aTrack = muxer.addTrack(ac.outputFormat)
+                            tryStartMuxer()
+                        }
+                    } else if (idx >= 0) {
+                        val buf = ac.getOutputBuffer(idx)
+                        if (buf != null && aInfo.size > 0 && (aInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                            buf.position(aInfo.offset)
+                            buf.limit(aInfo.offset + aInfo.size)
+                            val copyInfo = MediaCodec.BufferInfo().apply {
+                                offset = 0
+                                size = aInfo.size
+                                flags = aInfo.flags
+                                presentationTimeUs = aInfo.presentationTimeUs
+                            }
+                            if (muxerStarted) {
+                                muxer.writeSampleData(aTrack, buf, copyInfo)
+                            } else {
+                                val arr = ByteArray(aInfo.size)
+                                buf.get(arr)
+                                pendingAudio.add(arr to copyInfo)
+                            }
+                        }
+                        ac.releaseOutputBuffer(idx, false)
+                        if ((aInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
+                    }
+                }
+            }
+
+            // ১) অডিও এনকোড করে রেডি রাখা
+            if (hasAudio && pcmAudio != null && audioCodec != null) {
+                var offset = 0
+                var samplesFed = 0L
+                val chunkBytes = 2048
+                while (offset < pcmAudio.size) {
+                    val inIdx = audioCodec.dequeueInputBuffer(10_000L)
+                    if (inIdx >= 0) {
+                        val inBuf = audioCodec.getInputBuffer(inIdx)
+                        if (inBuf != null) {
+                            inBuf.clear()
+                            val toWrite = minOf(chunkBytes, pcmAudio.size - offset, inBuf.capacity())
+                            inBuf.put(pcmAudio, offset, toWrite)
+                            val pts = (samplesFed * 1_000_000L) / sampleRate
+                            audioCodec.queueInputBuffer(inIdx, 0, toWrite, pts, 0)
+                            offset += toWrite
+                            samplesFed += (toWrite / 2)
+                        }
+                    }
+                    drainAudio(false)
+                }
+                val eosIdx = audioCodec.dequeueInputBuffer(10_000L)
+                if (eosIdx >= 0) {
+                    val pts = (samplesFed * 1_000_000L) / sampleRate
+                    audioCodec.queueInputBuffer(eosIdx, 0, 0, pts, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                }
+                drainAudio(true)
+            }
+
+            // ২) ভিডিও ফ্রেম (হালকা জুম + বোল্ড ক্যাপশন) এনকোড করা
+            val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = if (isShorts) 40f else 44f
+                typeface = Typeface.DEFAULT_BOLD
+            }
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#B8000000")
+            }
+
+            val framesPerScene = (totalFrames.toFloat() / bitmaps.size).coerceAtLeast(1f)
+            for (f in 0 until totalFrames) {
+                val sceneIdx = (f / framesPerScene).toInt().coerceIn(0, bitmaps.size - 1)
+                val localProgress = ((f - sceneIdx * framesPerScene) / framesPerScene).coerceIn(0f, 1f)
+                val bmp = bitmaps[sceneIdx]
+
+                val capIdx = if (captionChunks.isNotEmpty()) {
+                    ((f.toFloat() / totalFrames) * captionChunks.size).toInt().coerceIn(0, captionChunks.size - 1)
+                } else -1
+                val activeCap = if (capIdx >= 0) captionChunks[capIdx] else ""
+
+                val canvas = inputSurface.lockCanvas(null)
+                try {
+                    drawFrame(canvas, bmp, width, height, localProgress, activeCap, textPaint, bgPaint, isShorts)
+                } finally {
+                    inputSurface.unlockCanvasAndPost(canvas)
+                }
+                drainVideo(false)
+
+                if (f % (fps * 3) == 0) {
+                    val p = 88 + ((f * 10) / totalFrames)
+                    onProgress?.invoke(p.coerceAtMost(98), "ক্যাপশনসহ MP4 ভিডিও বানাচ্ছি...", 4)
+                }
+            }
+            drainVideo(true)
+
+            if (muxerStarted) {
+                muxer.stop()
+            }
+            muxer.release()
+            muxer = null
+
+            return saveVideoToGallery(ctx, tempFile, "${fileNameBase}.mp4")
+        } catch (_: Exception) {
+            return ""
+        } finally {
+            try { videoCodec?.stop(); videoCodec?.release() } catch (_: Exception) {}
+            try { audioCodec?.stop(); audioCodec?.release() } catch (_: Exception) {}
+            try { if (muxerStarted) muxer?.stop(); muxer?.release() } catch (_: Exception) {}
+            try { tempFile.delete() } catch (_: Exception) {}
+        }
+    }
+
+    private fun drawFrame(
+        canvas: Canvas,
+        bmp: Bitmap,
+        w: Int,
+        h: Int,
+        progress: Float,
+        caption: String,
+        textPaint: TextPaint,
+        bgPaint: Paint,
+        isShorts: Boolean
+    ) {
+        canvas.drawColor(Color.BLACK)
+        // হালকা Ken Burns জুম (১.০x থেকে ১.০৮x) যাতে ভিডিওটা জীবন্ত লাগে
+        val zoom = 1.0f + (0.08f * progress)
+        val scale = maxOf(w.toFloat() / bmp.width, h.toFloat() / bmp.height) * zoom
+        val dw = bmp.width * scale
+        val dh = bmp.height * scale
+        val left = (w - dw) / 2f
+        val top = (h - dh) / 2f
+        canvas.drawBitmap(bmp, null, RectF(left, top, left + dw, top + dh), null)
+
+        if (caption.isNotBlank()) {
+            val maxW = (w * 0.86f).toInt()
+            val layout = StaticLayout.Builder.obtain(caption, 0, caption.length, textPaint, maxW)
+                .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                .setLineSpacing(6f, 1.0f)
+                .build()
+            val padX = 28f
+            val padY = 18f
+            val boxTop = if (isShorts) h * 0.72f else h * 0.78f
+            val boxLeft = (w - maxW) / 2f - padX
+            val boxRight = (w + maxW) / 2f + padX
+            val boxBottom = boxTop + layout.height + padY * 2
+
+            canvas.drawRoundRect(RectF(boxLeft, boxTop, boxRight, boxBottom), 22f, 22f, bgPaint)
+            canvas.save()
+            canvas.translate((w - maxW) / 2f, boxTop + padY)
+            layout.draw(canvas)
+            canvas.restore()
+        }
+    }
+
+    private fun splitCaptions(text: String): List<String> {
+        val words = text.replace("\n", " ").trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (words.isEmpty()) return emptyList()
+        val chunks = ArrayList<String>()
+        var i = 0
+        while (i < words.size) {
+            val end = minOf(i + 7, words.size)
+            chunks.add(words.subList(i, end).joinToString(" "))
+            i = end
+        }
+        return chunks
+    }
+
+    private fun saveVideoToGallery(ctx: Context, src: File, fileName: String): String {
+        if (!src.exists() || src.length() < 1000L) return ""
+        return try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
+                    put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                    put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Nabo")
+                }
+                val uri = ctx.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                if (uri != null) {
+                    ctx.contentResolver.openOutputStream(uri)?.use { out ->
+                        FileInputStream(src).use { inp -> inp.copyTo(out) }
+                    }
+                    return "Movies/Nabo/$fileName"
+                }
+            }
+            val dir = ctx.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: ctx.filesDir
+            val dest = File(dir, fileName)
+            src.copyTo(dest, overwrite = true)
+            dest.absolutePath
+        } catch (_: Exception) {
+            ""
+        }
+    }
+}
