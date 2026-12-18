@@ -62,10 +62,11 @@ object VideoMakerHelper {
                 setInteger(MediaFormat.KEY_FRAME_RATE, fps)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
             }
-            videoCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-            videoCodec.configure(vFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            val inputSurface = videoCodec.createInputSurface()
-            videoCodec.start()
+            val vCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            videoCodec = vCodec
+            vCodec.configure(vFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            val inputSurface = vCodec.createInputSurface()
+            vCodec.start()
 
             val hasAudio = pcmAudio != null && pcmAudio.size > 100
             if (hasAudio) {
@@ -74,12 +75,14 @@ object VideoMakerHelper {
                     setInteger(MediaFormat.KEY_BIT_RATE, 64_000)
                     setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
                 }
-                audioCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-                audioCodec.configure(aFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-                audioCodec.start()
+                val aCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+                audioCodec = aCodec
+                aCodec.configure(aFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                aCodec.start()
             }
 
-            muxer = MediaMuxer(tempFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val m = MediaMuxer(tempFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            muxer = m
             var vTrack = -1
             var aTrack = -1
             var vOutFrame = 0L
@@ -93,32 +96,32 @@ object VideoMakerHelper {
                 if (muxerStarted) return
                 val ready = vTrack >= 0 && (!hasAudio || aTrack >= 0)
                 if (ready) {
-                    muxer.start()
+                    m.start()
                     muxerStarted = true
                     for ((bytes, bi) in pendingVideo) {
-                        muxer.writeSampleData(vTrack, java.nio.ByteBuffer.wrap(bytes), bi)
+                        m.writeSampleData(vTrack, java.nio.ByteBuffer.wrap(bytes), bi)
                     }
                     pendingVideo.clear()
                     for ((bytes, bi) in pendingAudio) {
-                        muxer.writeSampleData(aTrack, java.nio.ByteBuffer.wrap(bytes), bi)
+                        m.writeSampleData(aTrack, java.nio.ByteBuffer.wrap(bytes), bi)
                     }
                     pendingAudio.clear()
                 }
             }
 
             fun drainVideo(eos: Boolean) {
-                if (eos) videoCodec.signalEndOfInputStream()
+                if (eos) vCodec.signalEndOfInputStream()
                 while (true) {
-                    val idx = videoCodec.dequeueOutputBuffer(vInfo, if (eos) 10_000L else 0L)
+                    val idx = vCodec.dequeueOutputBuffer(vInfo, if (eos) 10_000L else 0L)
                     if (idx == MediaCodec.INFO_TRY_AGAIN_LATER) {
                         if (!eos) break
                     } else if (idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                         if (vTrack < 0) {
-                            vTrack = muxer.addTrack(videoCodec.outputFormat)
+                            vTrack = m.addTrack(vCodec.outputFormat)
                             tryStartMuxer()
                         }
                     } else if (idx >= 0) {
-                        val buf = videoCodec.getOutputBuffer(idx)
+                        val buf = vCodec.getOutputBuffer(idx)
                         if (buf != null && vInfo.size > 0 && (vInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
                             buf.position(vInfo.offset)
                             buf.limit(vInfo.offset + vInfo.size)
@@ -130,14 +133,14 @@ object VideoMakerHelper {
                             }
                             vOutFrame++
                             if (muxerStarted) {
-                                muxer.writeSampleData(vTrack, buf, copyInfo)
+                                m.writeSampleData(vTrack, buf, copyInfo)
                             } else {
                                 val arr = ByteArray(vInfo.size)
                                 buf.get(arr)
                                 pendingVideo.add(arr to copyInfo)
                             }
                         }
-                        videoCodec.releaseOutputBuffer(idx, false)
+                        vCodec.releaseOutputBuffer(idx, false)
                         if ((vInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
                     }
                 }
@@ -151,7 +154,7 @@ object VideoMakerHelper {
                         if (!eos) break
                     } else if (idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                         if (aTrack < 0) {
-                            aTrack = muxer.addTrack(ac.outputFormat)
+                            aTrack = m.addTrack(ac.outputFormat)
                             tryStartMuxer()
                         }
                     } else if (idx >= 0) {
@@ -166,7 +169,7 @@ object VideoMakerHelper {
                                 presentationTimeUs = aInfo.presentationTimeUs
                             }
                             if (muxerStarted) {
-                                muxer.writeSampleData(aTrack, buf, copyInfo)
+                                m.writeSampleData(aTrack, buf, copyInfo)
                             } else {
                                 val arr = ByteArray(aInfo.size)
                                 buf.get(arr)
@@ -180,30 +183,31 @@ object VideoMakerHelper {
             }
 
             // ১) অডিও এনকোড করে রেডি রাখা
-            if (hasAudio && pcmAudio != null && audioCodec != null) {
+            val ac = audioCodec
+            if (hasAudio && pcmAudio != null && ac != null) {
                 var offset = 0
                 var samplesFed = 0L
                 val chunkBytes = 2048
                 while (offset < pcmAudio.size) {
-                    val inIdx = audioCodec.dequeueInputBuffer(10_000L)
+                    val inIdx = ac.dequeueInputBuffer(10_000L)
                     if (inIdx >= 0) {
-                        val inBuf = audioCodec.getInputBuffer(inIdx)
+                        val inBuf = ac.getInputBuffer(inIdx)
                         if (inBuf != null) {
                             inBuf.clear()
                             val toWrite = minOf(chunkBytes, pcmAudio.size - offset, inBuf.capacity())
                             inBuf.put(pcmAudio, offset, toWrite)
                             val pts = (samplesFed * 1_000_000L) / sampleRate
-                            audioCodec.queueInputBuffer(inIdx, 0, toWrite, pts, 0)
+                            ac.queueInputBuffer(inIdx, 0, toWrite, pts, 0)
                             offset += toWrite
                             samplesFed += (toWrite / 2)
                         }
                     }
                     drainAudio(false)
                 }
-                val eosIdx = audioCodec.dequeueInputBuffer(10_000L)
+                val eosIdx = ac.dequeueInputBuffer(10_000L)
                 if (eosIdx >= 0) {
                     val pts = (samplesFed * 1_000_000L) / sampleRate
-                    audioCodec.queueInputBuffer(eosIdx, 0, 0, pts, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                    ac.queueInputBuffer(eosIdx, 0, 0, pts, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                 }
                 drainAudio(true)
             }
@@ -245,9 +249,9 @@ object VideoMakerHelper {
             drainVideo(true)
 
             if (muxerStarted) {
-                muxer.stop()
+                m.stop()
             }
-            muxer.release()
+            m.release()
             muxer = null
 
             return saveVideoToGallery(ctx, tempFile, "${fileNameBase}.mp4")
