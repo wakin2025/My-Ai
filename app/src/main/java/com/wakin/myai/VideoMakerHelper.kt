@@ -12,6 +12,7 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -337,6 +338,17 @@ object VideoMakerHelper {
                     return "Movies/Nabo/$fileName"
                 }
             }
+            try {
+                @Suppress("DEPRECATION")
+                val pubDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "Nabo")
+                if (pubDir.exists() || pubDir.mkdirs()) {
+                    val dest = File(pubDir, fileName)
+                    src.copyTo(dest, overwrite = true)
+                    MediaScannerConnection.scanFile(ctx, arrayOf(dest.absolutePath), arrayOf("video/mp4"), null)
+                    return "Movies/Nabo/$fileName"
+                }
+            } catch (_: Exception) {}
+
             val dir = ctx.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: ctx.filesDir
             val dest = File(dir, fileName)
             src.copyTo(dest, overwrite = true)
