@@ -260,8 +260,12 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         inForeground = true
-        restoreHistory()
-        applyTheme()
+        if (!busy) {
+            restoreHistory()
+            applyTheme()
+        } else {
+            showTypingIndicator(true)
+        }
         updateStatusLine()
         WakeService.instance?.pauseListening()
         NaboLiveVoiceService.onStateChanged = { refreshLiveCallUi() }
@@ -286,11 +290,18 @@ class MainActivity : Activity() {
     }
 
     private fun refreshTaskBadge() {
-        if (NaboTaskService.running) {
-            taskBadge.text = "⏳ ${NaboTaskService.percent}% • ${NaboTaskService.etaText}"
-            taskBadge.visibility = View.VISIBLE
-        } else {
-            taskBadge.visibility = View.GONE
+        when {
+            NaboTaskService.running -> {
+                taskBadge.text = "⏳ ${NaboTaskService.percent}% • ${NaboTaskService.etaText}"
+                taskBadge.visibility = View.VISIBLE
+            }
+            busy -> {
+                taskBadge.text = "⏳ নাবো কাজ করছে..."
+                taskBadge.visibility = View.VISIBLE
+            }
+            else -> {
+                taskBadge.visibility = View.GONE
+            }
         }
     }
 
@@ -483,6 +494,9 @@ class MainActivity : Activity() {
         }
         while (clean.length() > 0 && clean.optJSONObject(clean.length() - 1)?.optString("role") != "user") {
             clean.remove(clean.length() - 1)
+        }
+        if (clean.length() == 0 && lastUserText.isNotBlank()) {
+            clean.put(message("user", lastUserText))
         }
         return clean
     }
@@ -1405,6 +1419,7 @@ class MainActivity : Activity() {
         if (key.isEmpty()) { askKey(); return }
         if (busy) { addMessage("note", "Ager uttor ashche, ektu opekkha koro"); return }
         busy = true
+        refreshTaskBadge()
         val shouldSpeak = speakReply
 
         val prompt = userPrompt.trim().ifEmpty {
@@ -1416,14 +1431,14 @@ class MainActivity : Activity() {
         }
         lastUserText = prompt
         input.setText("")
-        addMessage("user", "$tag $prompt")
-        showTypingIndicator(true)
 
         val parts = JSONArray()
             .put(JSONObject().put("text", prompt))
             .put(JSONObject().put("inline_data", JSONObject().put("mime_type", mime).put("data", b64)))
         val userMsg = JSONObject().put("role", "user").put("parts", parts)
         history.put(userMsg)
+        addMessage("user", "$tag $prompt")
+        showTypingIndicator(true)
 
         thread {
             try {
@@ -1468,6 +1483,7 @@ class MainActivity : Activity() {
                 }
             } finally {
                 busy = false
+                runOnUiThread { refreshTaskBadge() }
             }
         }
     }
@@ -2203,12 +2219,13 @@ class MainActivity : Activity() {
         if (key.isEmpty()) { askKey(); return }
         if (busy) { addMessage("note", "Ager uttor ashche, ektu opekkha koro"); return }
         busy = true
+        refreshTaskBadge()
         val shouldSpeak = speakReply
         input.setText("")
-        addMessage("user", text)
-        showTypingIndicator(true)
         val userMsg = message("user", text)
         history.put(userMsg)
+        addMessage("user", text)
+        showTypingIndicator(true)
 
         thread {
             try {
@@ -2246,6 +2263,7 @@ class MainActivity : Activity() {
                 }
             } finally {
                 busy = false
+                runOnUiThread { refreshTaskBadge() }
             }
         }
     }
