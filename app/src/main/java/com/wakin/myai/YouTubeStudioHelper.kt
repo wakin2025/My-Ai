@@ -26,6 +26,29 @@ object YouTubeStudioHelper {
         val noteText: String
     )
 
+    private fun getPastStories(ctx: Context): List<String> {
+        return try {
+            val s = ctx.getSharedPreferences("nabo_yt_hist", Context.MODE_PRIVATE)
+                .getString("stories", "[]") ?: "[]"
+            val arr = JSONArray(s)
+            (0 until arr.length()).map { arr.getString(it) }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun savePastStory(ctx: Context, title: String, hook: String) {
+        try {
+            val prefs = ctx.getSharedPreferences("nabo_yt_hist", Context.MODE_PRIVATE)
+            val arr = try { JSONArray(prefs.getString("stories", "[]")) } catch (_: Exception) { JSONArray() }
+            arr.put("${title.take(60)} —${hook.take(60)}")
+            val trimmed = JSONArray()
+            val start = maxOf(0, arr.length() - 25)
+            for (i in start until arr.length()) trimmed.put(arr.getString(i))
+            prefs.edit().putString("stories", trimmed.toString()).apply()
+        } catch (_: Exception) {}
+    }
+
     private fun isNetworkOnline(ctx: Context): Boolean {
         return try {
             val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -150,12 +173,23 @@ Keep it sharp, honest, and directly actionable.
         val aspectHint = if (isShorts) "vertical 9:16 portrait cinematic" else "horizontal 16:9 widescreen cinematic"
         val durationHint = if (isShorts) "45-55 seconds viral YouTube Shorts story" else "3-5 minutes viral YouTube story video"
 
+        val pastList = getPastStories(ctx)
+        val avoidBlock = if (pastList.isNotEmpty()) {
+            "ALREADY CREATED STORIES (STRICTLY DO NOT REPEAT THESE PLOTS, TITLES, OR TWISTS):\n" +
+                pastList.joinToString("\n") { "- $it" }
+        } else "None yet."
+
         val prompt = """
 You are a master Viral YouTube Storyteller, Director & Viral Audio Strategist.
 Topic requested by user: "$topic"
+Format: $durationHint
 Target Language: $language
+Unique Creative Seed: ${System.currentTimeMillis() % 100000}
+
+$avoidBlock
 
 CRITICAL STORYTELLING RULE:
+- MUST be 100% FRESH & DIFFERENT from the list above (new characters, new setting, new twist, new title) so there is zero repetition or copyright/reused content risk!
 - DO NOT write a boring tutorial or "how-to" guide unless the user explicitly asked for a tutorial!
 - Write an emotional, thrilling, funny, or twist-filled ORIGINAL STORY with clear characters, dialogue/narration, and vivid scene-by-scene visuals matching the exact topic (for example, if the topic mentions Roblox characters, create a fun/dramatic 3D Roblox-style story with Roblox characters acting out each scene; for any other topic, create a gripping original story for that topic).
 - Write title, hook, script, voiceover, description, and music_recommendation strictly in $language!
@@ -196,7 +230,7 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
                     conn.doOutput = true
 
                     val body = JSONObject()
-                        .put("generationConfig", JSONObject().put("temperature", 0.82).put("maxOutputTokens", 2048))
+                        .put("generationConfig", JSONObject().put("temperature", 0.85).put("maxOutputTokens", 2048))
                         .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
                     conn.outputStream.use { it.write(body.toString().toByteArray()) }
 
@@ -229,6 +263,8 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
 
         val title = data.optString("title", topic).trim()
         val hook = data.optString("hook", "").trim()
+        savePastStory(ctx, title, hook)
+
         val script = data.optString("script", "").trim()
         val voiceover = data.optString("voiceover", script).replace("*", "").trim()
         val desc = data.optString("description", "").trim()
@@ -264,7 +300,6 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
             saveDownloadFile(ctx, "${safeBase}_Voice_$stamp.wav", "audio/wav", wav)
         } else ""
 
-        // থাম্বনেইল + ৪টি সিন ছবি তৈরি
         val allPrompts = ArrayList<Pair<String, String>>()
         if (thumbPrompt.isNotEmpty()) allPrompts.add("থাম্বনেইল" to thumbPrompt)
         val maxScenes = minOf(sceneArr.length(), 4)
@@ -290,7 +325,6 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
             }
         }
 
-        // সরাসরি ক্যাপশনসহ ওয়াটারমার্ক-ফ্রি MP4 ভিডিও রেন্ডার
         var videoPath = ""
         if (sceneBitmaps.isNotEmpty()) {
             onProgress?.invoke(88, "ক্যাপশনসহ MP4 ভিডিও বানাচ্ছি...", 6)
