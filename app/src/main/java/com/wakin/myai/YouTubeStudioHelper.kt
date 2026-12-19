@@ -8,6 +8,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Shader
 import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
@@ -28,10 +29,6 @@ import java.net.URLEncoder
 object YouTubeStudioHelper {
 
     private const val TTS_MODEL = "gemini-3.1-flash-tts-preview"
-    private val IMAGE_MODELS = listOf(
-        "gemini-2.5-flash-image",
-        "gemini-2.0-flash-exp-image-generation"
-    )
 
     @Volatile private var lastImageError = ""
 
@@ -188,7 +185,7 @@ Keep it sharp, honest, and directly actionable.
         val aspectHint = if (isShorts) "vertical 9:16 portrait 3D animation" else "horizontal 16:9 widescreen 3D animation"
         val durationHint = if (isShorts) "45-55 seconds high-retention viral YouTube Shorts / Reel" else "3-5 minutes high-retention viral YouTube video"
 
-        onProgress?.invoke(6, "YouTube থেকে টপ ৫ ট্রেন্ড রিসার্চ করছি...", 75)
+        onProgress?.invoke(6, "YouTube থেকে টপ ৫ ট্রেন্ড রিসার্চ করছি...", 130)
         waitForNetwork(ctx, 6, onProgress)
         val primaryKey = ApiKeyManager.getPrimaryKey(ctx)
         val ytResearch = if (primaryKey.isNotEmpty()) {
@@ -197,7 +194,7 @@ Keep it sharp, honest, and directly actionable.
                     ctx,
                     primaryKey,
                     "top 5 viral YouTube ${if (isShorts) "Shorts" else "videos"} trending story hooks about $topic"
-                ).take(1000)
+                ).take(900)
             } catch (_: Exception) {
                 ""
             }
@@ -223,15 +220,15 @@ $avoidBlock
 
 YOUR 3-STEP BRAIN MISSION:
 1. TOP 5 ANALYSIS: Identify the Top 5 viral YouTube angles for "$topic" and why viewers love/like/comment/subscribe.
-2. CHARACTER BIBLE (CRITICAL): Design 1 to 2 distinct, memorable main characters with FIXED visual traits (exact outfit colors, hairstyle/hat, accessories, Roblox blocky 3D / Pixar 3D style). Every single scene prompt MUST use these EXACT characters so they look consistent across the entire video!
-3. ORIGINAL 8-SCENE FAST-CUT STORY: Write a 100% FRESH, thrilling/funny/emotional original story with a 3-second hook, 8 fast-cut visual scenes, and a comment-triggering subscribe CTA at the end.
+2. CHARACTER BIBLE (CRITICAL): Design 1 to 2 distinct, memorable main characters with FIXED visual traits (exact outfit colors, hairstyle/hat, accessories, Roblox blocky 3D / Pixar 3D style). Every single scene prompt MUST use these EXACT characters!
+3. ORIGINAL 8-SCENE FAST-CUT STORY: Write a 100% FRESH, thrilling/funny/emotional original story with a 3-second hook, 8 vivid visual scenes, and a comment-triggering subscribe CTA at the end.
 - Write top5_analysis, title, hook, script, voiceover, description, and music_recommendation strictly in $language (NO markdown stars *).
 - Write character_bible and scene_prompts in simple, vivid English (NO special symbols).
 
 Return ONLY ONE valid JSON object (no markdown, no backticks):
 {
   "top5_analysis": "Short crisp numbered 1-5 summary in $language of Top 5 viral YouTube angles",
-  "character_bible": "Short fixed English visual description of the main character(s) (style, outfit, colors)",
+  "character_bible": "Short fixed English visual description of the main character(s)",
   "title": "High-CTR viral clickable title in $language",
   "hook": "First 3-second strong curiosity hook in $language",
   "script": "8-scene story script [Scene 1]..[Scene 8] with ending comment/subscribe CTA in $language",
@@ -253,7 +250,7 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
 }
 """.trimIndent()
 
-        onProgress?.invoke(14, "ক্যারেক্টার ও ৮-সিন গল্প তৈরি করছি...", 66)
+        onProgress?.invoke(14, "ক্যারেক্টার ও ৮-সিন গল্প তৈরি করছি...", 120)
         var pack: JSONObject? = null
         for (retry in 1..3) {
             waitForNetwork(ctx, 14, onProgress)
@@ -317,7 +314,7 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
         val safeBase = topic.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").ifBlank { "YT_Story" }.take(20)
         val stamp = (System.currentTimeMillis() % 10000).toString()
 
-        onProgress?.invoke(22, "স্ক্রিপ্ট ও SEO সেভ করছি...", 56)
+        onProgress?.invoke(20, "স্ক্রিপ্ট ও SEO সেভ করছি...", 110)
         val fullDoc = buildString {
             if (top5Analysis.isNotEmpty()) append("YOUTUBE TOP 5 TREND ANALYSIS:\n").append(top5Analysis).append("\n\n")
             if (charBible.isNotEmpty()) append("CHARACTER BIBLE:\n").append(charBible).append("\n\n")
@@ -333,8 +330,8 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
         val scriptPath = saveDownloadFile(ctx, "${safeBase}_Script_$stamp.txt", "text/plain", fullDoc.toByteArray(Charsets.UTF_8))
         CanvasHelper.update("YT_$safeBase", fullDoc)
 
-        onProgress?.invoke(30, "ভয়েসওভার অডিও বানাচ্ছি...", 48)
-        waitForNetwork(ctx, 30, onProgress)
+        onProgress?.invoke(26, "ভয়েসওভার অডিও বানাচ্ছি...", 100)
+        waitForNetwork(ctx, 26, onProgress)
         val voiceName = ctx.getSharedPreferences("myai", Context.MODE_PRIVATE).getString("voice", "Aoede") ?: "Aoede"
         val pcm = generateVoiceoverPcm(ctx, voiceName, voiceover.take(1200))
         val audioPath = if (pcm != null) {
@@ -352,27 +349,26 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
             }
         }
         if (allPrompts.isEmpty()) {
-            allPrompts.add("সিন 1" to "$topic colorful 3D character cinematic scene")
-            allPrompts.add("সিন 2" to "$topic exciting 3D character action climax")
+            allPrompts.add("সিন 1" to "$topic colorful 3D character funny scene")
+            allPrompts.add("সিন 2" to "$topic exciting 3D character action")
+            allPrompts.add("সিন 3" to "$topic dramatic 3D character climax")
         }
 
         val sceneBitmaps = ArrayList<Bitmap>()
-        var imgCount = 0
+        var aiImgCount = 0
         val totalImgs = allPrompts.size.coerceAtLeast(1)
         for ((idx, item) in allPrompts.withIndex()) {
-            val pct = 38 + ((idx * 48) / totalImgs)
-            val eta = ((totalImgs - idx) * 5 + 6).coerceAtLeast(6)
-            onProgress?.invoke(pct, "${item.first}-এর ছবি বানাচ্ছি...", eta)
+            val pct = 32 + ((idx * 54) / totalImgs)
+            val eta = ((totalImgs - idx) * 12 + 6).coerceAtLeast(6)
+            onProgress?.invoke(pct, "${item.first}/${totalImgs}-এর AI ছবি বানাচ্ছি...", eta)
             waitForNetwork(ctx, pct, onProgress)
-            val bmp = generateImageFreeFirst(ctx, item.second, isShorts, "${safeBase}_${stamp}_$idx")
+            val bmp = generateImage100Free(ctx, item.second, isShorts, "${safeBase}_${stamp}_$idx")
             if (bmp != null) {
-                imgCount++
+                aiImgCount++
                 sceneBitmaps.add(bmp)
+            } else {
+                sceneBitmaps.add(createStylizedCharacterScene(isShorts, idx))
             }
-        }
-
-        if (sceneBitmaps.isEmpty()) {
-            sceneBitmaps.add(createFallbackCard(isShorts))
         }
 
         onProgress?.invoke(88, "প্রো-ক্যাপশনসহ MP4 বানাচ্ছি...", 6)
@@ -389,7 +385,7 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
         onProgress?.invoke(99, "সব ফাইল গুছিয়ে নিচ্ছি...", 1)
 
         val summaryReply = buildString {
-            append("ইউটিউব টপ ৫ অ্যানালাইসিস + ফিক্সড ক্যারেক্টার দিয়ে তোমার প্রো শর্টস ভিডিও রেডি!\n\n")
+            append("ইউটিউব টপ ৫ অ্যানালাইসিস + ৮টি ক্যারেক্টার সিন দিয়ে তোমার প্রো শর্টস ভিডিও রেডি!\n\n")
             if (top5Analysis.isNotEmpty()) append("টপ ৫ অ্যানালাইসিস:\n$top5Analysis\n\n")
             append("টাইটেল: $title\n\n")
             append("হুক: $hook\n\n")
@@ -398,9 +394,9 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
             }
             append("স্ক্রিপ্ট ও SEO: $scriptPath\n")
             if (audioPath.isNotEmpty()) append("ভয়েসওভার অডিও: $audioPath\n")
-            append("ছবি: $imgCount টি ক্যারেক্টার সিন ছবি তৈরি হয়েছে।\n")
-            if (imgCount == 0 && lastImageError.isNotEmpty()) {
-                append("(ছবি না আসার কারণ: $lastImageError)\n")
+            append("ছবি: $aiImgCount টি AI ছবি তৈরি হয়েছে (মোট ${sceneBitmaps.size} টি সিন)।\n")
+            if (aiImgCount == 0 && lastImageError.isNotEmpty()) {
+                append("(AI ইমেজ নোট: $lastImageError)\n")
             }
             append("\n")
             if (musicAdvice.isNotEmpty()) {
@@ -409,12 +405,12 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
             append("টিপ: ভিডিওটা সরাসরি YouTube Shorts-এ আপলোড করার সময় Add Sound থেকে কপিরাইট-ফ্রি মিউজিক ১২-১৫% ভলিউমে বসিয়ে দাও!")
         }
 
-        val note = if (videoPath.isNotEmpty()) "MP4 Ready ($imgCount imgs): $videoPath" else "YT Pack Ready ($imgCount imgs)"
+        val note = if (videoPath.isNotEmpty()) "MP4 Ready ($aiImgCount AI imgs): $videoPath" else "YT Pack Ready"
         return StudioResult(summaryReply, note)
     }
 
-    // ১) আগে ১০০% ফ্রি Pollinations (সেফ URL + flux/turbo), ২) ব্যাকআপ হিসেবে Gemini Image API
-    private fun generateImageFreeFirst(
+    // ১) ১০০% ফ্রি AI Horde (কোনো API Key লাগে না), ২) ব্যাকআপ Pollinations
+    private fun generateImage100Free(
         ctx: Context,
         prompt: String,
         isShorts: Boolean,
@@ -424,83 +420,113 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
             .replace(Regex("[^a-zA-Z0-9 ,.-]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
-            .take(200)
-            .ifBlank { "colorful 3D Roblox character funny story scene" }
+            .take(220)
+            .ifBlank { "colorful 3D Roblox blocky character funny adventure scene, bright cinematic lighting" }
 
-        val w = if (isShorts) 720 else 1280
-        val h = if (isShorts) 1280 else 720
+        val hordeBmp = generateViaAiHorde(cleanPrompt, isShorts)
+        if (hordeBmp != null) {
+            savePictureToGallery(ctx, hordeBmp, "${fileBase}.jpg")
+            return hordeBmp
+        }
+
+        val w = if (isShorts) 576 else 1024
+        val h = if (isShorts) 1024 else 576
         val encoded = URLEncoder.encode(cleanPrompt, "UTF-8").replace("+", "%20")
         val seed = (System.currentTimeMillis() % 99999).toInt()
-        val models = listOf("flux", "turbo")
-
-        for ((idx, mName) in models.withIndex()) {
-            try {
-                val urlStr = "[https://image.pollinations.ai/prompt/$encoded?width=$w&height=$h&model=$mName&nologo=true&seed=$](https://image.pollinations.ai/prompt/$encoded?width=$w&height=$h&model=$mName&nologo=true&seed=$){seed + idx}"
-                val bytes = downloadBytesSafe(urlStr)
-                if (bytes != null && bytes.size > 2000) {
-                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                    if (bmp != null) {
-                        savePictureToGallery(ctx, bmp, "${fileBase}.jpg")
-                        return bmp
-                    }
-                }
-            } catch (e: Exception) {
-                lastImageError = "Pollinations($mName): ${e.javaClass.simpleName}"
-            }
-            try { Thread.sleep(1000L) } catch (_: Exception) {}
-        }
-
-        // ব্যাকআপ: Gemini Image API
-        val keys = ApiKeyManager.getKeys(ctx)
-        for (model in IMAGE_MODELS) {
-            for (k in keys) {
-                try {
-                    val url = URL("https", "generativelanguage.googleapis.com", "/v1beta/models/$model:generateContent")
-                    val conn = url.openConnection() as HttpURLConnection
-                    conn.requestMethod = "POST"
-                    conn.setRequestProperty("Content-Type", "application/json")
-                    conn.setRequestProperty("x-goog-api-key", k)
-                    conn.connectTimeout = 15000
-                    conn.readTimeout = 45000
-                    conn.doOutput = true
-
-                    val body = JSONObject()
-                        .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", cleanPrompt)))))
-                        .put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("IMAGE").put("TEXT")))
-                    conn.outputStream.use { it.write(body.toString().toByteArray()) }
-
-                    val code = conn.responseCode
-                    if (code in 200..299) {
-                        val resp = conn.inputStream.bufferedReader().use { it.readText() }
-                        val parts = JSONObject(resp)
-                            .optJSONArray("candidates")?.optJSONObject(0)
-                            ?.optJSONObject("content")
-                            ?.optJSONArray("parts")
-                        if (parts != null) {
-                            for (i in 0 until parts.length()) {
-                                val p = parts.getJSONObject(i)
-                                val inline = p.optJSONObject("inlineData") ?: p.optJSONObject("inline_data")
-                                val b64 = inline?.optString("data", "") ?: ""
-                                if (b64.isNotEmpty()) {
-                                    val bytes = Base64.decode(b64, Base64.DEFAULT)
-                                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                                    if (bmp != null) {
-                                        savePictureToGallery(ctx, bmp, "${fileBase}.jpg")
-                                        return bmp
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        if (code == 429) ApiKeyManager.markRateLimited(k, model)
-                        lastImageError = "Gemini $model HTTP $code"
-                    }
-                } catch (e: Exception) {
-                    lastImageError = "${model}: ${e.javaClass.simpleName}"
+        try {
+            val urlStr = "[https://image.pollinations.ai/prompt/$encoded?width=$w&height=$h&nologo=true&seed=$seed](https://image.pollinations.ai/prompt/$encoded?width=$w&height=$h&nologo=true&seed=$seed)"
+            val bytes = downloadBytesSafe(urlStr)
+            if (bytes != null && bytes.size > 2000) {
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                if (bmp != null) {
+                    savePictureToGallery(ctx, bmp, "${fileBase}.jpg")
+                    return bmp
                 }
             }
+        } catch (e: Exception) {
+            lastImageError += " | Poll: ${e.javaClass.simpleName}"
         }
         return null
+    }
+
+    private fun generateViaAiHorde(prompt: String, isShorts: Boolean): Bitmap? {
+        return try {
+            val w = if (isShorts) 512 else 768
+            val h = if (isShorts) 768 else 512
+
+            val reqBody = JSONObject()
+                .put("prompt", "$prompt, 3d render, vibrant colors, high quality")
+                .put("nsfw", false)
+                .put("censor_nsfw", true)
+                .put("r2", true)
+                .put(
+                    "params",
+                    JSONObject()
+                        .put("width", w)
+                        .put("height", h)
+                        .put("steps", 20)
+                        .put("n", 1)
+                )
+
+            val postConn = URL("[https://aihorde.net/api/v2/generate/async](https://aihorde.net/api/v2/generate/async)").openConnection() as HttpURLConnection
+            postConn.requestMethod = "POST"
+            postConn.setRequestProperty("Content-Type", "application/json")
+            postConn.setRequestProperty("apikey", "0000000000")
+            postConn.setRequestProperty("Client-Agent", "NaboApp:1.0:wakin")
+            postConn.connectTimeout = 15000
+            postConn.readTimeout = 25000
+            postConn.doOutput = true
+            postConn.outputStream.use { it.write(reqBody.toString().toByteArray()) }
+
+            val postCode = postConn.responseCode
+            if (postCode !in 200..299) {
+                lastImageError = "Horde POST HTTP $postCode"
+                return null
+            }
+            val postResp = postConn.inputStream.bufferedReader().use { it.readText() }
+            val jobId = JSONObject(postResp).optString("id", "").trim()
+            if (jobId.isEmpty()) {
+                lastImageError = "Horde no job id"
+                return null
+            }
+
+            for (poll in 1..15) {
+                try { Thread.sleep(3000L) } catch (_: Exception) { break }
+                val stConn = URL("[https://aihorde.net/api/v2/generate/status/$jobId](https://aihorde.net/api/v2/generate/status/$jobId)").openConnection() as HttpURLConnection
+                stConn.requestMethod = "GET"
+                stConn.setRequestProperty("Client-Agent", "NaboApp:1.0:wakin")
+                stConn.connectTimeout = 10000
+                stConn.readTimeout = 15000
+                if (stConn.responseCode in 200..299) {
+                    val stResp = stConn.inputStream.bufferedReader().use { it.readText() }
+                    val stJson = JSONObject(stResp)
+                    if (stJson.optBoolean("done", false)) {
+                        val gens = stJson.optJSONArray("generations")
+                        val imgData = gens?.optJSONObject(0)?.optString("img", "") ?: ""
+                        if (imgData.isNotEmpty()) {
+                            val imgBytes = if (imgData.startsWith("http")) {
+                                downloadBytesSafe(imgData)
+                            } else {
+                                Base64.decode(imgData, Base64.DEFAULT)
+                            }
+                            if (imgBytes != null && imgBytes.size > 1000) {
+                                return BitmapFactory.decodeByteArray(imgBytes, 0, imgBytes.size)
+                            }
+                        }
+                        break
+                    }
+                    if (stJson.optBoolean("faulted", false)) {
+                        lastImageError = "Horde faulted"
+                        break
+                    }
+                }
+            }
+            if (lastImageError.isEmpty()) lastImageError = "Horde timeout"
+            null
+        } catch (e: Exception) {
+            lastImageError = "Horde: ${e.javaClass.simpleName}"
+            null
+        }
     }
 
     private fun downloadBytesSafe(startUrl: String): ByteArray? {
@@ -522,25 +548,54 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
             if (code in 200..299) {
                 return conn.inputStream.use { it.readBytes() }
             }
-            lastImageError = "HTTP $code"
+            lastImageError += " HTTP $code"
             return null
         }
         return null
     }
 
-    private fun createFallbackCard(isShorts: Boolean): Bitmap {
+    private fun createStylizedCharacterScene(isShorts: Boolean, sceneIdx: Int): Bitmap {
         val w = if (isShorts) 720 else 1280
         val h = if (isShorts) 1280 else 720
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        val p = Paint().apply {
-            shader = LinearGradient(
-                0f, 0f, w.toFloat(), h.toFloat(),
-                Color.parseColor("#1E1B4B"), Color.parseColor("#3B0764"),
-                Shader.TileMode.CLAMP
-            )
+
+        val bgPairs = listOf(
+            intArrayOf(Color.parseColor("#0EA5E9"), Color.parseColor("#1E3A8A")),
+            intArrayOf(Color.parseColor("#F97316"), Color.parseColor("#7C2D12")),
+            intArrayOf(Color.parseColor("#10B981"), Color.parseColor("#064E3B")),
+            intArrayOf(Color.parseColor("#EC4899"), Color.parseColor("#581C87")),
+            intArrayOf(Color.parseColor("#EAB308"), Color.parseColor("#713F12")),
+            intArrayOf(Color.parseColor("#8B5CF6"), Color.parseColor("#312E81")),
+            intArrayOf(Color.parseColor("#EF4444"), Color.parseColor("#7F1D1D")),
+            intArrayOf(Color.parseColor("#14B8A6"), Color.parseColor("#134E4A"))
+        )
+        val pair = bgPairs[sceneIdx % bgPairs.size]
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(0f, 0f, 0f, h.toFloat(), pair[0], pair[1], Shader.TileMode.CLAMP)
         }
-        c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
+        c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bgPaint)
+
+        val groundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#33000000") }
+        c.drawRect(0f, h * 0.68f, w.toFloat(), h.toFloat(), groundPaint)
+
+        val cx = w * 0.5f
+        val cy = h * 0.44f
+        val skin = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FACC15") }
+        val shirt = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#2563EB") }
+        val pants = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#16A34A") }
+        val dark = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#111827") }
+
+        c.drawRoundRect(RectF(cx - 58f, cy - 170f, cx + 58f, cy - 60f), 26f, 26f, skin)
+        c.drawCircle(cx - 22f, cy - 122f, 9f, dark)
+        c.drawCircle(cx + 22f, cy - 122f, 9f, dark)
+        c.drawRoundRect(RectF(cx - 24f, cy - 92f, cx + 24f, cy - 82f), 6f, 6f, dark)
+        c.drawRoundRect(RectF(cx - 72f, cy - 52f, cx + 72f, cy + 98f), 18f, 18f, shirt)
+        c.drawRoundRect(RectF(cx - 126f, cy - 48f, cx - 80f, cy + 80f), 16f, 16f, skin)
+        c.drawRoundRect(RectF(cx + 80f, cy - 48f, cx + 126f, cy + 80f), 16f, 16f, skin)
+        c.drawRoundRect(RectF(cx - 68f, cy + 106f, cx - 6f, cy + 246f), 14f, 14f, pants)
+        c.drawRoundRect(RectF(cx + 6f, cy + 106f, cx + 68f, cy + 246f), 14f, 14f, pants)
+
         return bmp
     }
 
