@@ -220,8 +220,8 @@ $avoidBlock
 
 YOUR 3-STEP BRAIN MISSION:
 1. TOP 5 ANALYSIS: Identify the Top 5 viral YouTube angles for "$topic" and why viewers love/like/comment/subscribe.
-2. CHARACTER BIBLE (CRITICAL): Design 1 to 2 distinct, memorable main characters with FIXED visual traits (exact outfit colors, hairstyle/hat, accessories, Roblox blocky 3D / Pixar 3D style). Every single scene prompt MUST use these EXACT characters!
-3. ORIGINAL 8-SCENE FAST-CUT STORY: Write a 100% FRESH, thrilling/funny/emotional original story with a 3-second hook, 8 vivid visual scenes, and a comment-triggering subscribe CTA at the end.
+2. CHARACTER BIBLE (CRITICAL): Design 1 to 2 distinct, memorable main characters with FIXED visual traits (exact outfit colors, hairstyle/hat, accessories, Roblox blocky 3D / Pixar 3D style). Every single scene prompt MUST use these EXACT characters AND the EXACT background location (mountain, jungle, city, castle, etc.) mentioned in the narration!
+3. ORIGINAL 8-SCENE FAST-CUT STORY: Write a 100% FRESH, thrilling/funny/emotional original story with a 3-second scroll-stopping hook, 8 vivid visual scenes, and a clever comment-triggering subscribe CTA at the end so viewers hit Like, Comment, and Subscribe.
 - Write top5_analysis, title, hook, script, voiceover, description, and music_recommendation strictly in $language (NO markdown stars *).
 - Write character_bible and scene_prompts in simple, vivid English (NO special symbols).
 
@@ -238,7 +238,7 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
   "tags": "comma separated 12 high-ranking SEO tags",
   "music_recommendation": "Copyright-free music vibe, 2-3 search keywords for YouTube Shorts Audio Library, volume (12-15%), and 2 sound effects in $language",
   "scene_prompts": [
-    "Scene 1 vivid English 3D image prompt ($aspectHint, vibrant lighting, no text)",
+    "Scene 1 vivid English 3D image prompt showing exact character and exact background ($aspectHint, vibrant lighting, no text)",
     "Scene 2 vivid English 3D image prompt ($aspectHint, no text)",
     "Scene 3 vivid English 3D image prompt ($aspectHint, no text)",
     "Scene 4 vivid English 3D image prompt ($aspectHint, no text)",
@@ -394,7 +394,7 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
             }
             append("স্ক্রিপ্ট ও SEO: $scriptPath\n")
             if (audioPath.isNotEmpty()) append("ভয়েসওভার অডিও: $audioPath\n")
-            append("ছবি: $aiImgCount টি AI ছবি তৈরি হয়েছে (মোট ${sceneBitmaps.size} টি সিন)।\n")
+            append("ছবি: $aiImgCount টি আসল AI ছবি তৈরি হয়েছে (মোট ${sceneBitmaps.size} টি সিন)।\n")
             if (aiImgCount == 0 && lastImageError.isNotEmpty()) {
                 append("(AI ইমেজ নোট: $lastImageError)\n")
             }
@@ -409,7 +409,7 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
         return StudioResult(summaryReply, note)
     }
 
-    // ১) ১০০% ফ্রি AI Horde (কোনো API Key লাগে না), ২) ব্যাকআপ Pollinations
+    // ১) ১০০% ফ্রি AI Horde (কোনো API Key লাগে না), ২) ব্যাকআপ Pollinations (flux + turbo)
     private fun generateImage100Free(
         ctx: Context,
         prompt: String,
@@ -433,18 +433,21 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
         val h = if (isShorts) 1024 else 576
         val encoded = URLEncoder.encode(cleanPrompt, "UTF-8").replace("+", "%20")
         val seed = (System.currentTimeMillis() % 99999).toInt()
-        try {
-            val urlStr = "[https://image.pollinations.ai/prompt/$encoded?width=$w&height=$h&nologo=true&seed=$seed](https://image.pollinations.ai/prompt/$encoded?width=$w&height=$h&nologo=true&seed=$seed)"
-            val bytes = downloadBytesSafe(urlStr)
-            if (bytes != null && bytes.size > 2000) {
-                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                if (bmp != null) {
-                    savePictureToGallery(ctx, bmp, "${fileBase}.jpg")
-                    return bmp
+        for ((idx, mName) in listOf("flux", "turbo").withIndex()) {
+            try {
+                val url = URL("https", "image.pollinations.ai", "/prompt/$encoded?width=$w&height=$h&model=$mName&nologo=true&seed=${seed + idx}")
+                val bytes = downloadBytesSafe(url.toString())
+                if (bytes != null && bytes.size > 2000) {
+                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    if (bmp != null) {
+                        savePictureToGallery(ctx, bmp, "${fileBase}.jpg")
+                        return bmp
+                    }
                 }
+            } catch (e: Exception) {
+                lastImageError += " | Poll($mName): ${e.message?.take(45)}"
             }
-        } catch (e: Exception) {
-            lastImageError += " | Poll: ${e.javaClass.simpleName}"
+            try { Thread.sleep(1000L) } catch (_: Exception) {}
         }
         return null
     }
@@ -468,7 +471,8 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
                         .put("n", 1)
                 )
 
-            val postConn = URL("[https://aihorde.net/api/v2/generate/async](https://aihorde.net/api/v2/generate/async)").openConnection() as HttpURLConnection
+            val postUrl = URL("https", "aihorde.net", "/api/v2/generate/async")
+            val postConn = postUrl.openConnection() as HttpURLConnection
             postConn.requestMethod = "POST"
             postConn.setRequestProperty("Content-Type", "application/json")
             postConn.setRequestProperty("apikey", "0000000000")
@@ -492,7 +496,8 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
 
             for (poll in 1..15) {
                 try { Thread.sleep(3000L) } catch (_: Exception) { break }
-                val stConn = URL("[https://aihorde.net/api/v2/generate/status/$jobId](https://aihorde.net/api/v2/generate/status/$jobId)").openConnection() as HttpURLConnection
+                val stUrl = URL("https", "aihorde.net", "/api/v2/generate/status/$jobId")
+                val stConn = stUrl.openConnection() as HttpURLConnection
                 stConn.requestMethod = "GET"
                 stConn.setRequestProperty("Client-Agent", "NaboApp:1.0:wakin")
                 stConn.connectTimeout = 10000
@@ -524,13 +529,13 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
             if (lastImageError.isEmpty()) lastImageError = "Horde timeout"
             null
         } catch (e: Exception) {
-            lastImageError = "Horde: ${e.javaClass.simpleName}"
+            lastImageError = "Horde: ${e.message?.take(45)}"
             null
         }
     }
 
     private fun downloadBytesSafe(startUrl: String): ByteArray? {
-        var current = startUrl
+        var current = startUrl.trim()
         for (hop in 0..4) {
             val conn = URL(current).openConnection() as HttpURLConnection
             conn.requestMethod = "GET"
