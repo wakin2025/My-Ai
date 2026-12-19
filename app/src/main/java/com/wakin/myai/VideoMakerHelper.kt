@@ -43,7 +43,7 @@ object VideoMakerHelper {
         val audioDurationSec = if (pcmAudio != null && pcmAudio.isNotEmpty()) {
             (pcmAudio.size / (sampleRate * 2.0)).coerceAtLeast(4.0)
         } else {
-            (bitmaps.size * 4.5).coerceAtLeast(10.0)
+            (bitmaps.size * 4.5).coerceAtLeast(12.0)
         }
         val totalFrames = (audioDurationSec * fps).toInt().coerceIn(fps * 4, fps * 180)
         val captionChunks = splitCaptions(captionText)
@@ -59,7 +59,7 @@ object VideoMakerHelper {
         try {
             val vFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                setInteger(MediaFormat.KEY_BIT_RATE, 2_800_000)
+                setInteger(MediaFormat.KEY_BIT_RATE, 3_000_000)
                 setInteger(MediaFormat.KEY_FRAME_RATE, fps)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
             }
@@ -183,7 +183,7 @@ object VideoMakerHelper {
                 }
             }
 
-            // ১) অডিও এনকোড করে রেডি রাখা
+            // ১) অডিও এনকোড
             val ac = audioCodec
             if (hasAudio && pcmAudio != null && ac != null) {
                 var offset = 0
@@ -213,14 +213,15 @@ object VideoMakerHelper {
                 drainAudio(true)
             }
 
-            // ২) ভিডিও ফ্রেম (হালকা জুম + বোল্ড ক্যাপশন) এনকোড করা
+            // ২) ভিডিও ফ্রেম (ডাইনামিক ক্যামেরা মোশন + ভাইরাল হলুদ বোল্ড ক্যাপশন)
             val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.WHITE
-                textSize = if (isShorts) 40f else 44f
+                color = Color.parseColor("#FFE600")
+                textSize = if (isShorts) 42f else 46f
                 typeface = Typeface.DEFAULT_BOLD
+                setShadowLayer(6f, 2f, 2f, Color.BLACK)
             }
             val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#B8000000")
+                color = Color.parseColor("#CC000000")
             }
 
             val framesPerScene = (totalFrames.toFloat() / bitmaps.size).coerceAtLeast(1f)
@@ -236,7 +237,7 @@ object VideoMakerHelper {
 
                 val canvas = inputSurface.lockCanvas(null)
                 try {
-                    drawFrame(canvas, bmp, width, height, localProgress, activeCap, textPaint, bgPaint, isShorts)
+                    drawFrame(canvas, bmp, width, height, sceneIdx, localProgress, activeCap, textPaint, bgPaint, isShorts)
                 } finally {
                     inputSurface.unlockCanvasAndPost(canvas)
                 }
@@ -244,7 +245,7 @@ object VideoMakerHelper {
 
                 if (f % (fps * 3) == 0) {
                     val p = 88 + ((f * 10) / totalFrames)
-                    onProgress?.invoke(p.coerceAtMost(98), "ক্যাপশনসহ MP4 ভিডিও বানাচ্ছি...", 4)
+                    onProgress?.invoke(p.coerceAtMost(98), "প্রো-ক্যাপশনসহ MP4 বানাচ্ছি...", 4)
                 }
             }
             drainVideo(true)
@@ -271,6 +272,7 @@ object VideoMakerHelper {
         bmp: Bitmap,
         w: Int,
         h: Int,
+        sceneIdx: Int,
         progress: Float,
         caption: String,
         textPaint: TextPaint,
@@ -278,12 +280,28 @@ object VideoMakerHelper {
         isShorts: Boolean
     ) {
         canvas.drawColor(Color.BLACK)
-        // হালকা Ken Burns জুম (১.০x থেকে ১.০৮x) যাতে ভিডিওটা জীবন্ত লাগে
-        val zoom = 1.0f + (0.08f * progress)
-        val scale = maxOf(w.toFloat() / bmp.width, h.toFloat() / bmp.height) * zoom
+
+        // প্রতি সিনে আলাদা ক্যামেরা মোশন: Zoom-In, Zoom-Out, Pan-Right, Pan-Left
+        val baseScale = maxOf(w.toFloat() / bmp.width, h.toFloat() / bmp.height)
+        val zoom: Float
+        var panX = 0f
+        when (sceneIdx % 4) {
+            0 -> zoom = 1.0f + (0.12f * progress)
+            1 -> zoom = 1.12f - (0.10f * progress)
+            2 -> {
+                zoom = 1.12f
+                panX = (-0.04f + 0.08f * progress) * w
+            }
+            else -> {
+                zoom = 1.12f
+                panX = (0.04f - 0.08f * progress) * w
+            }
+        }
+
+        val scale = baseScale * zoom
         val dw = bmp.width * scale
         val dh = bmp.height * scale
-        val left = (w - dw) / 2f
+        val left = (w - dw) / 2f + panX
         val top = (h - dh) / 2f
         canvas.drawBitmap(bmp, null, RectF(left, top, left + dw, top + dh), null)
 
@@ -295,12 +313,12 @@ object VideoMakerHelper {
                 .build()
             val padX = 28f
             val padY = 18f
-            val boxTop = if (isShorts) h * 0.72f else h * 0.78f
+            val boxTop = if (isShorts) h * 0.70f else h * 0.76f
             val boxLeft = (w - maxW) / 2f - padX
             val boxRight = (w + maxW) / 2f + padX
             val boxBottom = boxTop + layout.height + padY * 2
 
-            canvas.drawRoundRect(RectF(boxLeft, boxTop, boxRight, boxBottom), 22f, 22f, bgPaint)
+            canvas.drawRoundRect(RectF(boxLeft, boxTop, boxRight, boxBottom), 24f, 24f, bgPaint)
             canvas.save()
             canvas.translate((w - maxW) / 2f, boxTop + padY)
             layout.draw(canvas)
@@ -314,7 +332,7 @@ object VideoMakerHelper {
         val chunks = ArrayList<String>()
         var i = 0
         while (i < words.size) {
-            val end = minOf(i + 7, words.size)
+            val end = minOf(i + 6, words.size)
             chunks.add(words.subList(i, end).joinToString(" "))
             i = end
         }
