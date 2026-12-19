@@ -188,7 +188,6 @@ Keep it sharp, honest, and directly actionable.
         val aspectHint = if (isShorts) "vertical 9:16 portrait 3D animation" else "horizontal 16:9 widescreen 3D animation"
         val durationHint = if (isShorts) "45-55 seconds high-retention viral YouTube Shorts / Reel" else "3-5 minutes high-retention viral YouTube video"
 
-        // ধাপ ১: ইউটিউব থেকে টপ ৫ ট্রেন্ড রিসার্চ
         onProgress?.invoke(6, "YouTube থেকে টপ ৫ ট্রেন্ড রিসার্চ করছি...", 75)
         waitForNetwork(ctx, 6, onProgress)
         val primaryKey = ApiKeyManager.getPrimaryKey(ctx)
@@ -225,15 +224,14 @@ $avoidBlock
 YOUR 3-STEP BRAIN MISSION:
 1. TOP 5 ANALYSIS: Identify the Top 5 viral YouTube angles for "$topic" and why viewers love/like/comment/subscribe.
 2. CHARACTER BIBLE (CRITICAL): Design 1 to 2 distinct, memorable main characters with FIXED visual traits (exact outfit colors, hairstyle/hat, accessories, Roblox blocky 3D / Pixar 3D style). Every single scene prompt MUST use these EXACT characters so they look consistent across the entire video!
-3. ORIGINAL 8-SCENE FAST-CUT STORY + MOTION PROMPTS: Write a 100% FRESH, thrilling/funny/emotional original story with a 3-second hook, 8 fast-cut visual scenes, and a comment-triggering subscribe CTA at the end. Also write ready-to-use Kling/Veo/Hailuo video animation motion prompts!
+3. ORIGINAL 8-SCENE FAST-CUT STORY: Write a 100% FRESH, thrilling/funny/emotional original story with a 3-second hook, 8 fast-cut visual scenes, and a comment-triggering subscribe CTA at the end.
 - Write top5_analysis, title, hook, script, voiceover, description, and music_recommendation strictly in $language (NO markdown stars *).
-- Write character_bible, character_sheet_prompt, scene_prompts, and video_motion_prompts in clear vivid English.
+- Write character_bible and scene_prompts in simple, vivid English (NO special symbols).
 
 Return ONLY ONE valid JSON object (no markdown, no backticks):
 {
   "top5_analysis": "Short crisp numbered 1-5 summary in $language of Top 5 viral YouTube angles",
-  "character_bible": "Exact fixed English visual description of the main character(s) (style, outfit, colors, face, props)",
-  "character_sheet_prompt": "Character reference turnaround sheet showing the exact main character(s) clearly on a clean studio background, $aspectHint, ultra detailed 3D render, no text",
+  "character_bible": "Short fixed English visual description of the main character(s) (style, outfit, colors)",
   "title": "High-CTR viral clickable title in $language",
   "hook": "First 3-second strong curiosity hook in $language",
   "script": "8-scene story script [Scene 1]..[Scene 8] with ending comment/subscribe CTA in $language",
@@ -241,31 +239,20 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
   "description": "SEO-friendly YouTube description in $language",
   "hashtags": "#shorts #viral #story ...",
   "tags": "comma separated 12 high-ranking SEO tags",
-  "music_recommendation": "Copyright-free music vibe, 2-3 search keywords for YouTube Create / Audio Library, volume (12-15%), and 2 sound effects in $language",
+  "music_recommendation": "Copyright-free music vibe, 2-3 search keywords for YouTube Shorts Audio Library, volume (12-15%), and 2 sound effects in $language",
   "scene_prompts": [
-    "Scene 1 English image prompt featuring the EXACT character(s) from character_bible ($aspectHint, dramatic lighting, vibrant 3D, no text)",
-    "Scene 2 English image prompt ($aspectHint, no text)",
-    "Scene 3 English image prompt ($aspectHint, no text)",
-    "Scene 4 English image prompt ($aspectHint, no text)",
-    "Scene 5 English image prompt ($aspectHint, no text)",
-    "Scene 6 English image prompt ($aspectHint, no text)",
-    "Scene 7 English image prompt ($aspectHint, no text)",
-    "Scene 8 climax/ending English image prompt ($aspectHint, no text)"
-  ],
-  "video_motion_prompts": [
-    "Shot 1 Kling/Veo/Hailuo motion prompt: camera movement + character action",
-    "Shot 2 motion prompt",
-    "Shot 3 motion prompt",
-    "Shot 4 motion prompt",
-    "Shot 5 motion prompt",
-    "Shot 6 motion prompt",
-    "Shot 7 motion prompt",
-    "Shot 8 motion prompt"
+    "Scene 1 vivid English 3D image prompt ($aspectHint, vibrant lighting, no text)",
+    "Scene 2 vivid English 3D image prompt ($aspectHint, no text)",
+    "Scene 3 vivid English 3D image prompt ($aspectHint, no text)",
+    "Scene 4 vivid English 3D image prompt ($aspectHint, no text)",
+    "Scene 5 vivid English 3D image prompt ($aspectHint, no text)",
+    "Scene 6 vivid English 3D image prompt ($aspectHint, no text)",
+    "Scene 7 vivid English 3D image prompt ($aspectHint, no text)",
+    "Scene 8 climax/ending English 3D image prompt ($aspectHint, no text)"
   ]
 }
 """.trimIndent()
 
-        // ধাপ ২: Character Bible + ৮-সিন গল্প তৈরি
         onProgress?.invoke(14, "ক্যারেক্টার ও ৮-সিন গল্প তৈরি করছি...", 66)
         var pack: JSONObject? = null
         for (retry in 1..3) {
@@ -282,7 +269,7 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
                     conn.doOutput = true
 
                     val body = JSONObject()
-                        .put("generationConfig", JSONObject().put("temperature", 0.85).put("maxOutputTokens", 3200))
+                        .put("generationConfig", JSONObject().put("temperature", 0.85).put("maxOutputTokens", 3000))
                         .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
                     conn.outputStream.use { it.write(body.toString().toByteArray()) }
 
@@ -315,7 +302,6 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
 
         val top5Analysis = data.optString("top5_analysis", "").replace("*", "").trim()
         val charBible = data.optString("character_bible", "").trim()
-        val charSheetPrompt = data.optString("character_sheet_prompt", "").trim()
         val title = data.optString("title", topic).replace("*", "").trim()
         val hook = data.optString("hook", "").replace("*", "").trim()
         savePastStory(ctx, title, hook)
@@ -327,26 +313,18 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
         val tags = data.optString("tags", "").trim()
         val musicAdvice = data.optString("music_recommendation", "").replace("*", "").trim()
         val sceneArr = data.optJSONArray("scene_prompts") ?: JSONArray()
-        val motionArr = data.optJSONArray("video_motion_prompts") ?: JSONArray()
 
         val safeBase = topic.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").ifBlank { "YT_Story" }.take(20)
         val stamp = (System.currentTimeMillis() % 10000).toString()
 
-        onProgress?.invoke(22, "স্ক্রিপ্ট ও অ্যানিমেশন প্রম্পট সেভ করছি...", 56)
+        onProgress?.invoke(22, "স্ক্রিপ্ট ও SEO সেভ করছি...", 56)
         val fullDoc = buildString {
             if (top5Analysis.isNotEmpty()) append("YOUTUBE TOP 5 TREND ANALYSIS:\n").append(top5Analysis).append("\n\n")
-            if (charBible.isNotEmpty()) append("CHARACTER BIBLE (CONSISTENT LOOK):\n").append(charBible).append("\n\n")
+            if (charBible.isNotEmpty()) append("CHARACTER BIBLE:\n").append(charBible).append("\n\n")
             append("TITLE:\n").append(title).append("\n\n")
             append("3-SECOND HOOK:\n").append(hook).append("\n\n")
             append("8-SCENE STORY SCRIPT:\n").append(script).append("\n\n")
             append("VOICEOVER TEXT:\n").append(voiceover).append("\n\n")
-            if (motionArr.length() > 0) {
-                append("KLING / VEO / HAILUO ANIMATION PROMPTS (STEP 3):\n")
-                for (i in 0 until motionArr.length()) {
-                    append("${i + 1}. ").append(motionArr.optString(i)).append("\n")
-                }
-                append("\n")
-            }
             append("VIRAL MUSIC & SOUND RECOMMENDATION:\n").append(musicAdvice).append("\n\n")
             append("DESCRIPTION:\n").append(desc).append("\n\n")
             append("HASHTAGS:\n").append(hashtags).append("\n\n")
@@ -355,7 +333,6 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
         val scriptPath = saveDownloadFile(ctx, "${safeBase}_Script_$stamp.txt", "text/plain", fullDoc.toByteArray(Charsets.UTF_8))
         CanvasHelper.update("YT_$safeBase", fullDoc)
 
-        // ধাপ ৩: ভয়েসওভার অডিও তৈরি
         onProgress?.invoke(30, "ভয়েসওভার অডিও বানাচ্ছি...", 48)
         waitForNetwork(ctx, 30, onProgress)
         val voiceName = ctx.getSharedPreferences("myai", Context.MODE_PRIVATE).getString("voice", "Aoede") ?: "Aoede"
@@ -365,22 +342,18 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
             saveDownloadFile(ctx, "${safeBase}_Voice_$stamp.wav", "audio/wav", wav)
         } else ""
 
-        // ধাপ ৪: Character Reference Sheet + ৮টি ক্যারেক্টার-কনসিস্টেন্ট সিন ছবি তৈরি
         val allPrompts = ArrayList<Pair<String, String>>()
-        if (charSheetPrompt.isNotEmpty()) {
-            allPrompts.add("ক্যারেক্টার শিট" to "$charSheetPrompt. Characters: $charBible")
-        }
         val maxScenes = minOf(sceneArr.length(), 8)
         for (i in 0 until maxScenes) {
             val sp = sceneArr.optString(i, "").trim()
             if (sp.isNotEmpty()) {
-                val combined = if (charBible.isNotEmpty()) "$sp. Consistent character appearance: $charBible" else sp
+                val combined = if (charBible.isNotEmpty()) "$sp, $charBible" else sp
                 allPrompts.add("সিন ${i + 1}" to combined)
             }
         }
         if (allPrompts.isEmpty()) {
-            allPrompts.add("সিন 1" to "$topic colorful 3D character cinematic scene $aspectHint")
-            allPrompts.add("সিন 2" to "$topic exciting 3D character action climax $aspectHint")
+            allPrompts.add("সিন 1" to "$topic colorful 3D character cinematic scene")
+            allPrompts.add("সিন 2" to "$topic exciting 3D character action climax")
         }
 
         val sceneBitmaps = ArrayList<Bitmap>()
@@ -389,14 +362,12 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
         for ((idx, item) in allPrompts.withIndex()) {
             val pct = 38 + ((idx * 48) / totalImgs)
             val eta = ((totalImgs - idx) * 5 + 6).coerceAtLeast(6)
-            onProgress?.invoke(pct, "${item.first} বানাচ্ছি...", eta)
+            onProgress?.invoke(pct, "${item.first}-এর ছবি বানাচ্ছি...", eta)
             waitForNetwork(ctx, pct, onProgress)
-            val bmp = generateImageSmart(ctx, item.second, isShorts, "${safeBase}_${stamp}_$idx")
+            val bmp = generateImageFreeFirst(ctx, item.second, isShorts, "${safeBase}_${stamp}_$idx")
             if (bmp != null) {
                 imgCount++
-                if (item.first != "ক্যারেক্টার শিট" || totalImgs == 1) {
-                    sceneBitmaps.add(bmp)
-                }
+                sceneBitmaps.add(bmp)
             }
         }
 
@@ -404,7 +375,6 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
             sceneBitmaps.add(createFallbackCard(isShorts))
         }
 
-        // ধাপ ৫: ৮-সিন প্রো-মোশন + হলুদ ক্যাপশনসহ ওয়াটারমার্ক-ফ্রি MP4 ভিডিও রেন্ডার
         onProgress?.invoke(88, "প্রো-ক্যাপশনসহ MP4 বানাচ্ছি...", 6)
         val videoPath = VideoMakerHelper.createMp4(
             ctx = ctx,
@@ -426,9 +396,9 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
             if (videoPath.isNotEmpty()) {
                 append("রেডি MP4 ভিডিও (ওয়াটারমার্ক-ফ্রি + ক্যাপশনসহ): $videoPath\n")
             }
-            append("স্ক্রিপ্ট + Kling/Veo অ্যানিমেশন প্রম্পট: $scriptPath\n")
+            append("স্ক্রিপ্ট ও SEO: $scriptPath\n")
             if (audioPath.isNotEmpty()) append("ভয়েসওভার অডিও: $audioPath\n")
-            append("ছবি ও ক্যারেক্টার শিট: $imgCount টি ছবি Pictures/Nabo ফোল্ডারে সেভ হয়েছে।\n")
+            append("ছবি: $imgCount টি ক্যারেক্টার সিন ছবি তৈরি হয়েছে।\n")
             if (imgCount == 0 && lastImageError.isNotEmpty()) {
                 append("(ছবি না আসার কারণ: $lastImageError)\n")
             }
@@ -436,20 +406,51 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
             if (musicAdvice.isNotEmpty()) {
                 append("ভাইরাল হওয়ার জন্য যে মিউজিক/সাউন্ড দেবে:\n$musicAdvice\n\n")
             }
-            append("টিপ: গ্যালারি (Movies/Nabo) থেকে MP4 নিয়ে YouTube Create-এ হালকা মিউজিক দিয়ে আপলোড করো, অথবা ফুল 3D অ্যানিমেশনের জন্য Pictures/Nabo-র ক্যারেক্টার শিট + স্ক্রিপ্টের Motion Prompts Kling/Hailuo-তে দাও!")
+            append("টিপ: ভিডিওটা সরাসরি YouTube Shorts-এ আপলোড করার সময় Add Sound থেকে কপিরাইট-ফ্রি মিউজিক ১২-১৫% ভলিউমে বসিয়ে দাও!")
         }
 
         val note = if (videoPath.isNotEmpty()) "MP4 Ready ($imgCount imgs): $videoPath" else "YT Pack Ready ($imgCount imgs)"
         return StudioResult(summaryReply, note)
     }
 
-    // ১) সরাসরি Gemini Image API (সব Key ঘুরে), ২) না হলে ফ্রি Pollinations AI
-    private fun generateImageSmart(
+    // ১) আগে ১০০% ফ্রি Pollinations (সেফ URL + flux/turbo), ২) ব্যাকআপ হিসেবে Gemini Image API
+    private fun generateImageFreeFirst(
         ctx: Context,
         prompt: String,
         isShorts: Boolean,
         fileBase: String
     ): Bitmap? {
+        val cleanPrompt = prompt
+            .replace(Regex("[^a-zA-Z0-9 ,.-]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(200)
+            .ifBlank { "colorful 3D Roblox character funny story scene" }
+
+        val w = if (isShorts) 720 else 1280
+        val h = if (isShorts) 1280 else 720
+        val encoded = URLEncoder.encode(cleanPrompt, "UTF-8").replace("+", "%20")
+        val seed = (System.currentTimeMillis() % 99999).toInt()
+        val models = listOf("flux", "turbo")
+
+        for ((idx, mName) in models.withIndex()) {
+            try {
+                val urlStr = "[https://image.pollinations.ai/prompt/$encoded?width=$w&height=$h&model=$mName&nologo=true&seed=$](https://image.pollinations.ai/prompt/$encoded?width=$w&height=$h&model=$mName&nologo=true&seed=$){seed + idx}"
+                val bytes = downloadBytesSafe(urlStr)
+                if (bytes != null && bytes.size > 2000) {
+                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    if (bmp != null) {
+                        savePictureToGallery(ctx, bmp, "${fileBase}.jpg")
+                        return bmp
+                    }
+                }
+            } catch (e: Exception) {
+                lastImageError = "Pollinations($mName): ${e.javaClass.simpleName}"
+            }
+            try { Thread.sleep(1000L) } catch (_: Exception) {}
+        }
+
+        // ব্যাকআপ: Gemini Image API
         val keys = ApiKeyManager.getKeys(ctx)
         for (model in IMAGE_MODELS) {
             for (k in keys) {
@@ -464,7 +465,7 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
                     conn.doOutput = true
 
                     val body = JSONObject()
-                        .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
+                        .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", cleanPrompt)))))
                         .put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("IMAGE").put("TEXT")))
                     conn.outputStream.use { it.write(body.toString().toByteArray()) }
 
@@ -493,43 +494,36 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
                     } else {
                         if (code == 429) ApiKeyManager.markRateLimited(k, model)
                         lastImageError = "Gemini $model HTTP $code"
-                        NaboDiagnostics.logError(ctx, "YTImage", lastImageError)
                     }
                 } catch (e: Exception) {
                     lastImageError = "${model}: ${e.javaClass.simpleName}"
                 }
             }
         }
+        return null
+    }
 
-        // ব্যাকআপ: ফ্রি Pollinations AI
-        val w = if (isShorts) 720 else 1280
-        val h = if (isShorts) 1280 else 720
-        val encoded = try { URLEncoder.encode(prompt.take(300), "UTF-8").replace("+", "%20") } catch (_: Exception) { "3d%20character%20story" }
-        val seed = (System.currentTimeMillis() % 99999).toInt()
-        for (attempt in 1..2) {
-            try {
-                val url = URL("[https://image.pollinations.ai/prompt/$encoded?width=$w&height=$h&nologo=true&seed=$](https://image.pollinations.ai/prompt/$encoded?width=$w&height=$h&nologo=true&seed=$){seed + attempt}")
-                val conn = url.openConnection() as HttpURLConnection
-                conn.requestMethod = "GET"
-                conn.instanceFollowRedirects = true
-                conn.setRequestProperty("User-Agent", "Mozilla/5.0")
-                conn.connectTimeout = 20000
-                conn.readTimeout = 45000
-                val code = conn.responseCode
-                if (code in 200..299) {
-                    val bytes = conn.inputStream.use { it.readBytes() }
-                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                    if (bmp != null) {
-                        savePictureToGallery(ctx, bmp, "${fileBase}.jpg")
-                        return bmp
-                    }
-                } else {
-                    lastImageError = "Pollinations HTTP $code"
-                }
-            } catch (e: Exception) {
-                lastImageError = "Pollinations: ${e.javaClass.simpleName}"
+    private fun downloadBytesSafe(startUrl: String): ByteArray? {
+        var current = startUrl
+        for (hop in 0..4) {
+            val conn = URL(current).openConnection() as HttpURLConnection
+            conn.requestMethod = "GET"
+            conn.instanceFollowRedirects = false
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Android)")
+            conn.connectTimeout = 20000
+            conn.readTimeout = 45000
+            val code = conn.responseCode
+            if (code in 300..399) {
+                val loc = conn.getHeaderField("Location") ?: return null
+                current = if (loc.startsWith("http")) loc else URL(URL(current), loc).toString()
+                conn.disconnect()
+                continue
             }
-            try { Thread.sleep(1500L) } catch (_: Exception) {}
+            if (code in 200..299) {
+                return conn.inputStream.use { it.readBytes() }
+            }
+            lastImageError = "HTTP $code"
+            return null
         }
         return null
     }
