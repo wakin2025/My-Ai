@@ -31,6 +31,8 @@ object VideoMakerHelper {
         captionText: String,
         isShorts: Boolean,
         fileNameBase: String,
+        sampleRate: Int = 24000,
+        channelCount: Int = 1,
         onProgress: ((Int, String, Int) -> Unit)? = null
     ): String {
         if (bitmaps.isEmpty()) return ""
@@ -38,10 +40,12 @@ object VideoMakerHelper {
         val width = if (isShorts) 720 else 1280
         val height = if (isShorts) 1280 else 720
         val fps = 15
-        val sampleRate = 24000
+        val safeRate = if (sampleRate in 8000..48000) sampleRate else 24000
+        val safeChannels = if (channelCount in 1..2) channelCount else 1
+        val bytesPerSec = safeRate * safeChannels * 2.0
 
-        val audioDurationSec = if (pcmAudio != null && pcmAudio.isNotEmpty()) {
-            (pcmAudio.size / (sampleRate * 2.0)).coerceAtLeast(4.0)
+        val audioDurationSec = if (pcmAudio != null && pcmAudio.size > 1000) {
+            (pcmAudio.size / bytesPerSec).coerceAtLeast(4.0)
         } else {
             (bitmaps.size * 4.5).coerceAtLeast(12.0)
         }
@@ -69,11 +73,11 @@ object VideoMakerHelper {
             val inputSurface = vCodec.createInputSurface()
             vCodec.start()
 
-            val hasAudio = pcmAudio != null && pcmAudio.size > 100
+            val hasAudio = pcmAudio != null && pcmAudio.size > 1000
             if (hasAudio) {
-                val aFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, 1).apply {
+                val aFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, safeRate, safeChannels).apply {
                     setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-                    setInteger(MediaFormat.KEY_BIT_RATE, 64_000)
+                    setInteger(MediaFormat.KEY_BIT_RATE, 96_000)
                     setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
                 }
                 val aCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
@@ -188,6 +192,7 @@ object VideoMakerHelper {
             if (hasAudio && pcmAudio != null && ac != null) {
                 var offset = 0
                 var samplesFed = 0L
+                val frameBytes = safeChannels * 2
                 val chunkBytes = 2048
                 while (offset < pcmAudio.size) {
                     val inIdx = ac.dequeueInputBuffer(10_000L)
@@ -197,23 +202,23 @@ object VideoMakerHelper {
                             inBuf.clear()
                             val toWrite = minOf(chunkBytes, pcmAudio.size - offset, inBuf.capacity())
                             inBuf.put(pcmAudio, offset, toWrite)
-                            val pts = (samplesFed * 1_000_000L) / sampleRate
+                            val pts = (samplesFed * 1_000_000L) / safeRate
                             ac.queueInputBuffer(inIdx, 0, toWrite, pts, 0)
                             offset += toWrite
-                            samplesFed += (toWrite / 2)
+                            samplesFed += (toWrite / frameBytes)
                         }
                     }
                     drainAudio(false)
                 }
                 val eosIdx = ac.dequeueInputBuffer(10_000L)
                 if (eosIdx >= 0) {
-                    val pts = (samplesFed * 1_000_000L) / sampleRate
+                    val pts = (samplesFed * 1_000_000L) / safeRate
                     ac.queueInputBuffer(eosIdx, 0, 0, pts, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                 }
                 drainAudio(true)
             }
 
-            // ২) ভিডিও ফ্রেম (ডাইনামিক ক্যামেরা মোশন + ভাইরাল হলুদ বোল্ড ক্যাপশন)
+            // ২) ভিডিও ফ্রেম (ডাইনামিক কার্টুন মোশন + স্মুথ ফেড + হলুদ ক্যাপশন)
             val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#FFE600")
                 textSize = if (isShorts) 42f else 46f
@@ -223,12 +228,14 @@ object VideoMakerHelper {
             val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#CC000000")
             }
+            val fadePaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
             val framesPerScene = (totalFrames.toFloat() / bitmaps.size).coerceAtLeast(1f)
             for (f in 0 until totalFrames) {
                 val sceneIdx = (f / framesPerScene).toInt().coerceIn(0, bitmaps.size - 1)
                 val localProgress = ((f - sceneIdx * framesPerScene) / framesPerScene).coerceIn(0f, 1f)
                 val bmp = bitmaps[sceneIdx]
+                val prevBmp = if (sceneIdx > 0) bitmaps[sceneIdx - 1] else null
 
                 val capIdx = if (captionChunks.isNotEmpty()) {
                     ((f.toFloat() / totalFrames) * captionChunks.size).toInt().coerceIn(0, captionChunks.size - 1)
@@ -237,7 +244,10 @@ object VideoMakerHelper {
 
                 val canvas = inputSurface.lockCanvas(null)
                 try {
-                    drawFrame(canvas, bmp, width, height, sceneIdx, localProgress, activeCap, textPaint, bgPaint, isShorts)
+                    drawFrame(
+                        canvas, bmp, prevBmp, width, height, sceneIdx,
+                        localProgress, activeCap, textPaint, bgPaint, fadePaint, isShorts
+                    )
                 } finally {
                     inputSurface.unlockCanvasAndPost(canvas)
                 }
@@ -245,7 +255,7 @@ object VideoMakerHelper {
 
                 if (f % (fps * 3) == 0) {
                     val p = 88 + ((f * 10) / totalFrames)
-                    onProgress?.invoke(p.coerceAtMost(98), "প্রো-ক্যাপশনসহ MP4 বানাচ্ছি...", 4)
+                    onProgress?.invoke(p.coerceAtMost(98), "প্রো-কার্টুন MP4 বানাচ্ছি...", 4)
                 }
             }
             drainVideo(true)
@@ -267,21 +277,15 @@ object VideoMakerHelper {
         }
     }
 
-    private fun drawFrame(
+    private fun drawScaledScene(
         canvas: Canvas,
         bmp: Bitmap,
         w: Int,
         h: Int,
         sceneIdx: Int,
         progress: Float,
-        caption: String,
-        textPaint: TextPaint,
-        bgPaint: Paint,
-        isShorts: Boolean
+        paint: Paint?
     ) {
-        canvas.drawColor(Color.BLACK)
-
-        // প্রতি সিনে আলাদা ক্যামেরা মোশন: Zoom-In, Zoom-Out, Pan-Right, Pan-Left
         val baseScale = maxOf(w.toFloat() / bmp.width, h.toFloat() / bmp.height)
         val zoom: Float
         var panX = 0f
@@ -297,13 +301,37 @@ object VideoMakerHelper {
                 panX = (0.04f - 0.08f * progress) * w
             }
         }
-
         val scale = baseScale * zoom
         val dw = bmp.width * scale
         val dh = bmp.height * scale
         val left = (w - dw) / 2f + panX
         val top = (h - dh) / 2f
-        canvas.drawBitmap(bmp, null, RectF(left, top, left + dw, top + dh), null)
+        canvas.drawBitmap(bmp, null, RectF(left, top, left + dw, top + dh), paint)
+    }
+
+    private fun drawFrame(
+        canvas: Canvas,
+        bmp: Bitmap,
+        prevBmp: Bitmap?,
+        w: Int,
+        h: Int,
+        sceneIdx: Int,
+        progress: Float,
+        caption: String,
+        textPaint: TextPaint,
+        bgPaint: Paint,
+        fadePaint: Paint,
+        isShorts: Boolean
+    ) {
+        canvas.drawColor(Color.BLACK)
+
+        if (prevBmp != null && progress < 0.14f) {
+            drawScaledScene(canvas, prevBmp, w, h, sceneIdx - 1, 1.0f, null)
+            fadePaint.alpha = ((progress / 0.14f) * 255f).toInt().coerceIn(0, 255)
+            drawScaledScene(canvas, bmp, w, h, sceneIdx, progress, fadePaint)
+        } else {
+            drawScaledScene(canvas, bmp, w, h, sceneIdx, progress, null)
+        }
 
         if (caption.isNotBlank()) {
             val maxW = (w * 0.86f).toInt()
