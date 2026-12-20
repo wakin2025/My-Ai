@@ -2,9 +2,11 @@ package com.wakin.myai
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
@@ -39,6 +41,35 @@ object YouTubeStudioHelper {
         val channels: Int
     )
 
+    // ১ ক্লিকে Plotagon Story বা MJOC2 ওপেন করার হেল্পার (ইনস্টল না থাকলে Play Store খুলবে)
+    fun open3DCartoonApp(ctx: Context, appName: String) {
+        val pkg = if (appName.lowercase().contains("mjoc")) {
+            "com.makejokeof.mjoc2"
+        } else {
+            "com.plotagon.plotagon"
+        }
+        try {
+            val launch = ctx.packageManager.getLaunchIntentForPackage(pkg)
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ctx.startActivity(launch)
+            } else {
+                val store = Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$pkg"))
+                store.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ctx.startActivity(store)
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun is3DCartoonRequest(topic: String): Boolean {
+        val t = topic.lowercase()
+        val keywords = listOf(
+            "3d", "cartoon", "কার্টুন", "plotagon", "mjoc", "prisma",
+            "funny", "comedy", "ফানি", "কমেডি", "হাসির", "roblox", "রুবলক্স"
+        )
+        return keywords.any { t.contains(it) }
+    }
+
     private fun getPastStories(ctx: Context): List<String> {
         return try {
             val s = ctx.getSharedPreferences("nabo_yt_hist", Context.MODE_PRIVATE)
@@ -54,7 +85,7 @@ object YouTubeStudioHelper {
         try {
             val prefs = ctx.getSharedPreferences("nabo_yt_hist", Context.MODE_PRIVATE)
             val arr = try { JSONArray(prefs.getString("stories", "[]")) } catch (_: Exception) { JSONArray() }
-            arr.put("${title.take(60)} — ${hook.take(60)}")
+            arr.put("${title.take(60)} —${hook.take(60)}")
             val trimmed = JSONArray()
             val start = maxOf(0, arr.length() - 25)
             for (i in start until arr.length()) trimmed.put(arr.getString(i))
@@ -179,14 +210,20 @@ Write a clear, practical, motivating audit in natural Bangla (no markdown stars 
         }
 
         val isShorts = format.lowercase().contains("short") || format.lowercase().contains("reel")
-        val durationHint = if (isShorts) "35-45 seconds viral minimalist stick-figure motivational/story YouTube Short" else "2-3 minutes stick-figure story video"
+        val is3DMode = is3DCartoonRequest(topic)
+        val durationHint = if (isShorts) "35-45 seconds high-retention viral YouTube Short" else "2-3 minutes viral YouTube video"
 
         onProgress?.invoke(8, "YouTube টপ ৫ ট্রেন্ড রিসার্চ করছি...", 30)
         waitForNetwork(ctx, 8, onProgress)
         val primaryKey = ApiKeyManager.getPrimaryKey(ctx)
         val ytResearch = if (primaryKey.isNotEmpty()) {
             try {
-                LiveSearchHelper.search(ctx, primaryKey, "top 5 viral YouTube Shorts minimalist stick figure motivational psychology hooks about $topic").take(800)
+                val q = if (is3DMode) {
+                    "top 5 viral YouTube Shorts funny 3D cartoon animation story hooks about $topic"
+                } else {
+                    "top 5 viral YouTube Shorts minimalist stick figure motivational psychology hooks about $topic"
+                }
+                LiveSearchHelper.search(ctx, primaryKey, q).take(800)
             } catch (_: Exception) { "" }
         } else ""
 
@@ -195,12 +232,30 @@ Write a clear, practical, motivating audit in natural Bangla (no markdown stars 
             "ALREADY CREATED (DO NOT REPEAT):\n" + pastList.joinToString("\n") { "- $it" }
         } else "None yet."
 
+        val modeDirective = if (is3DMode) {
+            """
+MODE: 3D CARTOON DIRECTOR (Plotagon Story / MJOC2) + AUTO STICK-FIGURE PREVIEW.
+Also fill "cartoon_3d_guide" with:
+- Best free app to use (Plotagon Story or MJOC2)
+- 2 to 3 characters with names & looks
+- Scene/Location (e.g. Classroom, Street, Tea Stall, Living Room)
+- Line-by-line funny/engaging dialogue with [Expression: Happy/Angry/Shocked/Laughing] so Wakin can make the 3D cartoon in 5 minutes!
+            """.trimIndent()
+        } else {
+            """
+MODE: MINIMALIST BLACK & WHITE STICK-FIGURE MOTIVATIONAL ANIMATION (like @SimplyAnimatedVisuals) loved by kids, students, and adults.
+Set "cartoon_3d_guide" to "".
+            """.trimIndent()
+        }
+
         val prompt = """
-You are Nabo's Viral YouTube Director specializing in Minimalist Black & White Stick-Figure Animation (like @SimplyAnimatedVisuals) loved by kids, students, and adults alike!
+You are Nabo's Master Viral YouTube Director & Growth Hacker.
 Topic: "$topic"
 Format: $durationHint
 Target Language: $language
 Unique Seed: ${System.currentTimeMillis() % 100000}
+
+$modeDirective
 
 LIVE YOUTUBE TREND DATA:
 ${ytResearch.ifBlank { "Use your deep viral YouTube psychology & storytelling knowledge." }}
@@ -217,8 +272,8 @@ AVAILABLE ANIMATED STICK-FIGURE SCENE TYPES (pick 6 to 8 scenes matching your st
 - CLOCK_TIME (ticking clock while stick figure runs forward)
 - CROWN_WIN (stick figure winning on podium as crown floats down)
 
-Write top5_analysis, title, hook, voiceover, description, music_recommendation, and viral_growth_plan strictly in $language (NO markdown stars *).
-For stick_scenes: keep topTitle, leftLabel, and rightLabel very short (2 to 4 punchy words in $language or English).
+Write top5_analysis, title, hook, voiceover, cartoon_3d_guide, description, music_recommendation, and viral_growth_plan strictly in $language (NO markdown stars *).
+For stick_scenes: keep topTitle, leftLabel, and rightLabel very short (2 to 4 punchy words).
 
 Return ONLY ONE valid JSON object (no markdown, no backticks):
 {
@@ -226,10 +281,11 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
   "title": "High-CTR clickable title in $language",
   "hook": "First 3-second scroll-stopping hook in $language",
   "voiceover": "Clean, punchy, emotional storytelling narration in $language including hook and ending comment/subscribe CTA (NO brackets, NO labels, NO emojis, NO stars)",
+  "cartoon_3d_guide": "Complete Plotagon/MJOC2 character setup + scene + line-by-line dialogue with expressions in $language (or empty string if motivational stick mode)",
   "description": "SEO-friendly YouTube description in $language",
-  "hashtags": "#shorts #motivation #animation #viral",
+  "hashtags": "#shorts #animation #viral #story",
   "tags": "comma separated 12 SEO tags",
-  "music_recommendation": "Exact copyright-free dark motivational / slowed phonk / inspiring background music vibe, 2-3 YouTube Shorts Add Sound keywords, and volume (12-15%) in $language",
+  "music_recommendation": "Copyright-free background music vibe, 2-3 YouTube Shorts Add Sound keywords, and volume (12-15%) in $language",
   "viral_growth_plan": "Best Bangladesh upload time, exact pinned comment to boost comments, and 2 tips to grow subscribers fast in $language",
   "stick_scenes": [
     {"type": "VS_COMPARE", "topTitle": "Short punchy heading", "leftLabel": "LAZY", "rightLabel": "FOCUSED"},
@@ -244,7 +300,8 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
 }
 """.trimIndent()
 
-        onProgress?.invoke(18, "অ্যানিমেশন স্ক্রিপ্ট ও সিন তৈরি করছি...", 24)
+        val stepMsg = if (is3DMode) "3D কার্টুন স্ক্রিপ্ট ও ডায়ালগ তৈরি করছি..." else "অ্যানিমেশন স্ক্রিপ্ট ও সিন তৈরি করছি..."
+        onProgress?.invoke(18, stepMsg, 24)
         var pack: JSONObject? = null
         for (retry in 1..3) {
             waitForNetwork(ctx, 18, onProgress)
@@ -260,7 +317,7 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
                     conn.doOutput = true
 
                     val body = JSONObject()
-                        .put("generationConfig", JSONObject().put("temperature", 0.82).put("maxOutputTokens", 2800))
+                        .put("generationConfig", JSONObject().put("temperature", 0.82).put("maxOutputTokens", 3200))
                         .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
                     conn.outputStream.use { it.write(body.toString().toByteArray()) }
 
@@ -297,6 +354,7 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
         savePastStory(ctx, title, hook)
 
         val voiceover = data.optString("voiceover", "").replace("*", "").trim()
+        val cartoon3DGuide = data.optString("cartoon_3d_guide", "").replace("*", "").trim()
         val desc = data.optString("description", "").trim()
         val hashtags = data.optString("hashtags", "").trim()
         val tags = data.optString("tags", "").trim()
@@ -327,6 +385,9 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
             if (top5Analysis.isNotEmpty()) append("YOUTUBE TOP 5 ANALYSIS:\n").append(top5Analysis).append("\n\n")
             append("TITLE:\n").append(title).append("\n\n")
             append("HOOK:\n").append(hook).append("\n\n")
+            if (cartoon3DGuide.isNotEmpty()) {
+                append("3D CARTOON DIRECTOR GUIDE (PLOTAGON / MJOC2):\n").append(cartoon3DGuide).append("\n\n")
+            }
             append("VOICEOVER:\n").append(voiceover).append("\n\n")
             if (growthPlan.isNotEmpty()) append("VIRAL GROWTH PLAN:\n").append(growthPlan).append("\n\n")
             append("MUSIC RECOMMENDATION:\n").append(musicAdvice).append("\n\n")
@@ -369,10 +430,17 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
         onProgress?.invoke(99, "সব ফাইল রেডি!", 1)
 
         val summaryReply = buildString {
-            append("তোমার মুভিং স্টিক-ফিগার অ্যানিমেশন + ভয়েসওভার + ক্যাপশন ভিডিও রেডি!\n\n")
+            if (is3DMode) {
+                append("তোমার 3D কার্টুন ডিরেক্টর প্যাক (Plotagon / MJOC2) + অটো স্টিক-ফিগার ভিডিও দুটোই রেডি!\n\n")
+            } else {
+                append("তোমার মুভিং স্টিক-ফিগার অ্যানিমেশন + ভয়েসওভার + ক্যাপশন ভিডিও রেডি!\n\n")
+            }
             if (top5Analysis.isNotEmpty()) append("টপ ৫ অ্যানালাইসিস:\n$top5Analysis\n\n")
             append("টাইটেল: $title\n\n")
             append("হুক: $hook\n\n")
+            if (cartoon3DGuide.isNotEmpty()) {
+                append("3D কার্টুন গাইড (Plotagon Story / MJOC2-তে বসাও):\n$cartoon3DGuide\n\n")
+            }
             if (videoPath.isNotEmpty()) {
                 append("রেডি MP4 অ্যানিমেশন ভিডিও (০% ওয়াটারমার্ক): $videoPath\n")
             }
@@ -384,10 +452,15 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
             if (musicAdvice.isNotEmpty()) {
                 append("ভাইরাল মিউজিক সাজেশন:\n$musicAdvice\n\n")
             }
-            append("টিপ: ভিডিওটা সরাসরি YouTube Shorts-এ আপলোড করার সময় Add Sound থেকে Slowed Phonk / Motivational মিউজিক ১২-১৫% ভলিউমে বসিয়ে দাও!")
+            if (is3DMode) {
+                append("টিপ: Plotagon Story বা MJOC2-তে ওপরের ডায়ালগ আর অডিও বসিয়ে 3D কার্টুন এক্সপোর্ট করো, তারপর VN বা YouCut-এ হালকা মিউজিক দিয়ে আপলোড করো!")
+            } else {
+                append("টিপ: ভিডিওটা সরাসরি YouTube Shorts-এ আপলোড করার সময় Add Sound থেকে Slowed Phonk / Motivational মিউজিক ১২-১৫% ভলিউমে বসিয়ে দাও!")
+            }
         }
 
-        return StudioResult(summaryReply, "Stick Animation Ready: $videoPath")
+        val note = if (is3DMode) "3D Script + MP4 Ready" else "Stick Animation Ready: $videoPath"
+        return StudioResult(summaryReply, note)
     }
 
     private fun generateOfflineTtsAudio(ctx: Context, text: String, language: String): AudioData? {
@@ -469,7 +542,7 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
     private fun generateVoiceoverPcm(ctx: Context, voiceName: String, text: String): ByteArray? {
         if (text.isBlank()) return null
         val keys = ApiKeyManager.getKeys(ctx)
-        val prompt = "Read this YouTube motivational story narration with deep, engaging, expressive human emotion and natural pacing. " +
+        val prompt = "Read this YouTube story narration with deep, engaging, expressive human emotion and natural pacing. " +
             "Say ONLY the following text: $text"
         val body = JSONObject()
             .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
