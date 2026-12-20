@@ -259,10 +259,12 @@ ${ytResearch.ifBlank { "Use your deep viral YouTube psychology & storytelling kn
 $avoidBlock
 
 AVAILABLE 3D ACTIONS: IDLE, WALK, RUN, JUMP, WAVE, CHEER
+AVAILABLE 3D EXPRESSIONS: HAPPY, ANGRY, SHOCKED, LAUGH
 AVAILABLE 3D SKY THEMES: DAY, SUNSET, NIGHT, NEON
+AVAILABLE 3D WORLD THEMES: FOREST, MOUNTAIN, CITY, ARENA
 
 Write top5_analysis, title, hook, voiceover, cartoon_3d_guide, description, music_recommendation, and viral_growth_plan strictly in $language (NO markdown stars *).
-For scenes_3d: generate 4 to 6 scenes with short title, durationSec (4.0 to 7.0), skyTheme, action, yawStart, yawEnd, and shirtHex (e.g. #2563EB, #EF4444, #10B981, #F59E0B).
+For scenes_3d: generate 4 to 6 scenes with short title, durationSec (4.0 to 7.0), skyTheme, theme, action, expression, yawStart, yawEnd, shirtHex, and hatHex (e.g. #2563EB, #EF4444, #10B981, #F59E0B).
 
 Return ONLY ONE valid JSON object (no markdown, no backticks):
 {
@@ -277,10 +279,10 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
   "music_recommendation": "Copyright-free background music vibe, 2-3 YouTube Shorts Add Sound keywords, and volume (12-15%) in $language",
   "viral_growth_plan": "Best Bangladesh upload time, exact pinned comment to boost comments, and 2 tips to grow subscribers fast in $language",
   "scenes_3d": [
-    {"title": "Scene 1", "durationSec": 5.5, "skyTheme": "DAY", "action": "WALK", "yawStart": -25.0, "yawEnd": 15.0, "shirtHex": "#2563EB"},
-    {"title": "Scene 2", "durationSec": 6.0, "skyTheme": "SUNSET", "action": "RUN", "yawStart": -15.0, "yawEnd": 25.0, "shirtHex": "#EF4444"},
-    {"title": "Scene 3", "durationSec": 5.5, "skyTheme": "NEON", "action": "JUMP", "yawStart": 20.0, "yawEnd": -20.0, "shirtHex": "#10B981"},
-    {"title": "Scene 4", "durationSec": 6.0, "skyTheme": "DAY", "action": "CHEER", "yawStart": -10.0, "yawEnd": 18.0, "shirtHex": "#F59E0B"}
+    {"title": "Scene 1", "durationSec": 5.5, "skyTheme": "DAY", "theme": "FOREST", "action": "WALK", "expression": "HAPPY", "yawStart": -25.0, "yawEnd": 15.0, "shirtHex": "#2563EB", "hatHex": "#EF4444"},
+    {"title": "Scene 2", "durationSec": 6.0, "skyTheme": "SUNSET", "theme": "MOUNTAIN", "action": "RUN", "expression": "SHOCKED", "yawStart": -15.0, "yawEnd": 25.0, "shirtHex": "#EF4444", "hatHex": "#F59E0B"},
+    {"title": "Scene 3", "durationSec": 5.5, "skyTheme": "NEON", "theme": "CITY", "action": "JUMP", "expression": "LAUGH", "yawStart": 20.0, "yawEnd": -20.0, "shirtHex": "#10B981", "hatHex": "#2563EB"},
+    {"title": "Scene 4", "durationSec": 6.0, "skyTheme": "DAY", "theme": "ARENA", "action": "CHEER", "expression": "HAPPY", "yawStart": -10.0, "yawEnd": 18.0, "shirtHex": "#F59E0B", "hatHex": "#10B981"}
   ]
 }
 """.trimIndent()
@@ -433,9 +435,12 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
             val title = obj.optString("title", "Scene ${i + 1}").trim()
             val dur = obj.optDouble("durationSec", 5.5).toFloat().coerceIn(3.5f, 10.0f)
             val action = obj.optString("action", "WALK").uppercase()
+            val expression = obj.optString("expression", "HAPPY").uppercase()
+            val theme = obj.optString("theme", "FOREST").uppercase()
             val yawStart = obj.optDouble("yawStart", -22.0).toFloat().coerceIn(-55f, 55f)
             val yawEnd = obj.optDouble("yawEnd", 22.0).toFloat().coerceIn(-55f, 55f)
             val shirtColor = parseColorSafe(obj.optString("shirtHex", "#2563EB"), Color.parseColor("#2563EB"))
+            val hatColor = parseColorSafe(obj.optString("hatHex", "#EF4444"), Color.parseColor("#EF4444"))
 
             val (skyTop, skyBottom) = when (obj.optString("skyTheme", "DAY").uppercase()) {
                 "SUNSET" -> Color.parseColor("#F97316") to Color.parseColor("#FDE68A")
@@ -444,18 +449,31 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
                 else -> Color.parseColor("#0EA5E9") to Color.parseColor("#E0F2FE")
             }
 
+            val (groundTop, groundBottom) = when (theme) {
+                "CITY" -> Color.parseColor("#334155") to Color.parseColor("#1E293B")
+                "ARENA" -> Color.parseColor("#7C2D12") to Color.parseColor("#451A03")
+                "MOUNTAIN" -> Color.parseColor("#4D7C0F") to Color.parseColor("#365314")
+                else -> Color.parseColor("#166534") to Color.parseColor("#14532D")
+            }
+
             val chars = listOf(
                 Nabo3DEngine.CharacterRig(
                     name = "Hero",
                     pos = Nabo3DEngine.Vec3(-0.7f, 0f, 0f),
                     action = action,
-                    shirtColor = shirtColor
+                    expression = expression,
+                    isSpeaking = true,
+                    shirtColor = shirtColor,
+                    hatColor = hatColor
                 ),
                 Nabo3DEngine.CharacterRig(
                     name = "Buddy",
                     pos = Nabo3DEngine.Vec3(1.6f, 0f, -0.8f),
                     action = if (action == "RUN") "JUMP" else "WAVE",
-                    shirtColor = Color.parseColor("#10B981")
+                    expression = "HAPPY",
+                    isSpeaking = false,
+                    shirtColor = Color.parseColor("#10B981"),
+                    hatColor = Color.parseColor("#F59E0B")
                 )
             )
 
@@ -465,9 +483,12 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
                     durationSec = dur,
                     skyTop = skyTop,
                     skyBottom = skyBottom,
+                    groundTop = groundTop,
+                    groundBottom = groundBottom,
                     cameraStart = Nabo3DEngine.Camera3D(yawDeg = yawStart, pitchDeg = 16f, distance = 10.2f),
                     cameraEnd = Nabo3DEngine.Camera3D(yawDeg = yawEnd, pitchDeg = 18f, distance = 8.0f),
-                    characters = chars
+                    characters = chars,
+                    props = Nabo3DEngine.propsForTheme(theme)
                 )
             )
         }
