@@ -21,12 +21,22 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import java.io.File
 import java.io.FileInputStream
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 object VideoMakerHelper {
 
-    fun createMp4(
+    data class StickScene(
+        val type: String,
+        val topTitle: String,
+        val leftLabel: String = "",
+        val rightLabel: String = ""
+    )
+
+    fun createStickFigureMp4(
         ctx: Context,
-        bitmaps: List<Bitmap>,
+        scenes: List<StickScene>,
         pcmAudio: ByteArray?,
         captionText: String,
         isShorts: Boolean,
@@ -35,21 +45,26 @@ object VideoMakerHelper {
         channelCount: Int = 1,
         onProgress: ((Int, String, Int) -> Unit)? = null
     ): String {
-        if (bitmaps.isEmpty()) return ""
+        val safeScenes = if (scenes.isNotEmpty()) scenes else listOf(
+            StickScene("WALK_CLIMB", "START SMALL"),
+            StickScene("PUSH_BOULDER", "KEEP PUSHING"),
+            StickScene("VS_COMPARE", "FOCUS VS DISTRACTION", "DISTRACTED", "FOCUSED"),
+            StickScene("CROWN_WIN", "NEVER GIVE UP")
+        )
 
         val width = if (isShorts) 720 else 1280
         val height = if (isShorts) 1280 else 720
-        val fps = 15
+        val fps = 20
         val safeRate = if (sampleRate in 8000..48000) sampleRate else 24000
         val safeChannels = if (channelCount in 1..2) channelCount else 1
         val bytesPerSec = safeRate * safeChannels * 2.0
 
         val audioDurationSec = if (pcmAudio != null && pcmAudio.size > 1000) {
-            (pcmAudio.size / bytesPerSec).coerceAtLeast(4.0)
+            (pcmAudio.size / bytesPerSec).coerceAtLeast(6.0)
         } else {
-            (bitmaps.size * 4.5).coerceAtLeast(12.0)
+            (safeScenes.size * 4.5).coerceAtLeast(16.0)
         }
-        val totalFrames = (audioDurationSec * fps).toInt().coerceIn(fps * 4, fps * 180)
+        val totalFrames = (audioDurationSec * fps).toInt().coerceIn(fps * 6, fps * 180)
         val captionChunks = splitCaptions(captionText)
 
         val tempFile = File(ctx.cacheDir, "${fileNameBase}.mp4")
@@ -63,7 +78,7 @@ object VideoMakerHelper {
         try {
             val vFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                setInteger(MediaFormat.KEY_BIT_RATE, 3_000_000)
+                setInteger(MediaFormat.KEY_BIT_RATE, 3_200_000)
                 setInteger(MediaFormat.KEY_FRAME_RATE, fps)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
             }
@@ -187,7 +202,6 @@ object VideoMakerHelper {
                 }
             }
 
-            // ১) অডিও এনকোড
             val ac = audioCodec
             if (hasAudio && pcmAudio != null && ac != null) {
                 var offset = 0
@@ -218,24 +232,59 @@ object VideoMakerHelper {
                 drainAudio(true)
             }
 
-            // ২) ভিডিও ফ্রেম (ডাইনামিক কার্টুন মোশন + স্মুথ ফেড + হলুদ ক্যাপশন)
-            val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            val whiteStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                style = Paint.Style.STROKE
+                strokeWidth = 9f
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+            }
+            val whiteFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                style = Paint.Style.FILL
+            }
+            val accentStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#FFE600")
-                textSize = if (isShorts) 42f else 46f
+                style = Paint.Style.STROKE
+                strokeWidth = 8f
+                strokeCap = Paint.Cap.ROUND
+            }
+            val accentFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#FFE600")
+                style = Paint.Style.FILL
+            }
+            val dimStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#66FFFFFF")
+                style = Paint.Style.STROKE
+                strokeWidth = 5f
+                strokeCap = Paint.Cap.ROUND
+            }
+            val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = if (isShorts) 48f else 52f
+                typeface = Typeface.DEFAULT_BOLD
+            }
+            val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = if (isShorts) 32f else 36f
+                typeface = Typeface.DEFAULT_BOLD
+                textAlign = Paint.Align.CENTER
+            }
+            val capPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#FFE600")
+                textSize = if (isShorts) 40f else 44f
                 typeface = Typeface.DEFAULT_BOLD
                 setShadowLayer(6f, 2f, 2f, Color.BLACK)
             }
-            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#CC000000")
+            val capBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#CC141414")
             }
-            val fadePaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-            val framesPerScene = (totalFrames.toFloat() / bitmaps.size).coerceAtLeast(1f)
+            val framesPerScene = (totalFrames.toFloat() / safeScenes.size).coerceAtLeast(1f)
             for (f in 0 until totalFrames) {
-                val sceneIdx = (f / framesPerScene).toInt().coerceIn(0, bitmaps.size - 1)
-                val localProgress = ((f - sceneIdx * framesPerScene) / framesPerScene).coerceIn(0f, 1f)
-                val bmp = bitmaps[sceneIdx]
-                val prevBmp = if (sceneIdx > 0) bitmaps[sceneIdx - 1] else null
+                val sceneIdx = (f / framesPerScene).toInt().coerceIn(0, safeScenes.size - 1)
+                val t = ((f - sceneIdx * framesPerScene) / framesPerScene).coerceIn(0f, 1f)
+                val scene = safeScenes[sceneIdx]
 
                 val capIdx = if (captionChunks.isNotEmpty()) {
                     ((f.toFloat() / totalFrames) * captionChunks.size).toInt().coerceIn(0, captionChunks.size - 1)
@@ -244,25 +293,24 @@ object VideoMakerHelper {
 
                 val canvas = inputSurface.lockCanvas(null)
                 try {
-                    drawFrame(
-                        canvas, bmp, prevBmp, width, height, sceneIdx,
-                        localProgress, activeCap, textPaint, bgPaint, fadePaint, isShorts
+                    drawStickSceneFrame(
+                        canvas, width, height, scene, t, activeCap,
+                        whiteStroke, whiteFill, accentStroke, accentFill, dimStroke,
+                        titlePaint, labelPaint, capPaint, capBg, isShorts
                     )
                 } finally {
                     inputSurface.unlockCanvasAndPost(canvas)
                 }
                 drainVideo(false)
 
-                if (f % (fps * 3) == 0) {
-                    val p = 88 + ((f * 10) / totalFrames)
-                    onProgress?.invoke(p.coerceAtMost(98), "প্রো-কার্টুন MP4 বানাচ্ছি...", 4)
+                if (f % (fps * 2) == 0) {
+                    val p = 45 + ((f * 52) / totalFrames)
+                    onProgress?.invoke(p.coerceAtMost(97), "স্টিক-ফিগার অ্যানিমেশন রেন্ডার হচ্ছে...", 6)
                 }
             }
             drainVideo(true)
 
-            if (muxerStarted) {
-                m.stop()
-            }
+            if (muxerStarted) m.stop()
             m.release()
             muxer = null
 
@@ -277,81 +325,214 @@ object VideoMakerHelper {
         }
     }
 
-    private fun drawScaledScene(
-        canvas: Canvas,
-        bmp: Bitmap,
+    private fun drawStickSceneFrame(
+        c: Canvas,
         w: Int,
         h: Int,
-        sceneIdx: Int,
-        progress: Float,
-        paint: Paint?
-    ) {
-        val baseScale = maxOf(w.toFloat() / bmp.width, h.toFloat() / bmp.height)
-        val zoom: Float
-        var panX = 0f
-        when (sceneIdx % 4) {
-            0 -> zoom = 1.0f + (0.12f * progress)
-            1 -> zoom = 1.12f - (0.10f * progress)
-            2 -> {
-                zoom = 1.12f
-                panX = (-0.04f + 0.08f * progress) * w
-            }
-            else -> {
-                zoom = 1.12f
-                panX = (0.04f - 0.08f * progress) * w
-            }
-        }
-        val scale = baseScale * zoom
-        val dw = bmp.width * scale
-        val dh = bmp.height * scale
-        val left = (w - dw) / 2f + panX
-        val top = (h - dh) / 2f
-        canvas.drawBitmap(bmp, null, RectF(left, top, left + dw, top + dh), paint)
-    }
-
-    private fun drawFrame(
-        canvas: Canvas,
-        bmp: Bitmap,
-        prevBmp: Bitmap?,
-        w: Int,
-        h: Int,
-        sceneIdx: Int,
-        progress: Float,
+        scene: StickScene,
+        t: Float,
         caption: String,
-        textPaint: TextPaint,
-        bgPaint: Paint,
-        fadePaint: Paint,
+        whiteStroke: Paint,
+        whiteFill: Paint,
+        accentStroke: Paint,
+        accentFill: Paint,
+        dimStroke: Paint,
+        titlePaint: TextPaint,
+        labelPaint: Paint,
+        capPaint: TextPaint,
+        capBg: Paint,
         isShorts: Boolean
     ) {
-        canvas.drawColor(Color.BLACK)
+        c.drawColor(Color.BLACK)
 
-        if (prevBmp != null && progress < 0.14f) {
-            drawScaledScene(canvas, prevBmp, w, h, sceneIdx - 1, 1.0f, null)
-            fadePaint.alpha = ((progress / 0.14f) * 255f).toInt().coerceIn(0, 255)
-            drawScaledScene(canvas, bmp, w, h, sceneIdx, progress, fadePaint)
-        } else {
-            drawScaledScene(canvas, bmp, w, h, sceneIdx, progress, null)
+        // ওপরের মিনিমালিস্ট টাইটেল
+        if (scene.topTitle.isNotBlank()) {
+            val maxW = (w * 0.88f).toInt()
+            val layout = StaticLayout.Builder.obtain(scene.topTitle, 0, scene.topTitle.length, titlePaint, maxW)
+                .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                .build()
+            c.save()
+            c.translate((w - maxW) / 2f, if (isShorts) h * 0.11f else h * 0.08f)
+            layout.draw(c)
+            c.restore()
         }
 
+        val cx = w * 0.5f
+        val cy = if (isShorts) h * 0.46f else h * 0.48f
+        val phase = (t * 4.0 * PI).toFloat()
+
+        when (scene.type.uppercase()) {
+            "PUSH_BOULDER" -> {
+                // ঢালু পাহাড়ে পাথর ঠেলছে
+                c.drawLine(w * 0.12f, cy + 160f, w * 0.88f, cy - 80f, whiteStroke)
+                val bx = w * 0.36f + t * (w * 0.30f)
+                val by = cy + 84f - t * 96f - 52f
+                c.drawCircle(bx, by, 54f, whiteStroke)
+                val ang = t * 8f
+                c.drawLine(bx, by, bx + cos(ang) * 42f, by + sin(ang) * 42f, dimStroke)
+                drawStickPerson(c, bx - 78f, by + 18f, 1.0f, phase, lean = 26f, armsForward = true, whiteStroke, whiteFill)
+            }
+            "SCALE_BALANCE" -> {
+                // দাঁড়িপাল্লা ওঠানামা
+                val tilt = sin(t * PI).toFloat() * 0.32f
+                c.drawLine(cx, cy - 80f, cx, cy + 130f, whiteStroke)
+                c.drawLine(cx - 90f, cy + 130f, cx + 90f, cy + 130f, whiteStroke)
+                val lx = cx - cos(tilt) * 180f
+                val ly = cy - 60f - sin(tilt) * 180f
+                val rx = cx + cos(tilt) * 180f
+                val ry = cy - 60f + sin(tilt) * 180f
+                c.drawLine(lx, ly, rx, ry, whiteStroke)
+                c.drawArc(RectF(lx - 55f, ly + 25f, lx + 55f, ly + 85f), 0f, 180f, false, whiteStroke)
+                c.drawArc(RectF(rx - 55f, ry + 25f, rx + 55f, ry + 85f), 0f, 180f, false, accentStroke)
+                if (scene.leftLabel.isNotBlank()) c.drawText(scene.leftLabel.take(16), lx, ly - 24f, labelPaint)
+                if (scene.rightLabel.isNotBlank()) c.drawText(scene.rightLabel.take(16), rx, ry - 24f, labelPaint)
+            }
+            "BATTERY_CHARGE" -> {
+                // ব্যাটারি চার্জ হচ্ছে + স্টিক-ফিগার উল্লাস করছে
+                val bw = 180f
+                val bh = 270f
+                val rect = RectF(cx - bw / 2f, cy - bh / 2f, cx + bw / 2f, cy + bh / 2f)
+                c.drawRoundRect(rect, 22f, 22f, whiteStroke)
+                c.drawRect(cx - 42f, rect.top - 24f, cx + 42f, rect.top, whiteFill)
+                val fillH = (bh - 28f) * (0.15f + 0.85f * t)
+                c.drawRoundRect(RectF(rect.left + 14f, rect.bottom - 14f - fillH, rect.right - 14f, rect.bottom - 14f), 12f, 12f, accentFill)
+                drawStickPerson(c, cx + 170f, cy + 40f, 0.85f, phase, armsUp = t > 0.6f, stroke = whiteStroke, fill = whiteFill)
+            }
+            "VS_COMPARE" -> {
+                // স্প্লিট-স্ক্রিন তুলনা (বামে অলস, ডানে পরিশ্রমী)
+                c.drawLine(cx, cy - 170f, cx, cy + 170f, dimStroke)
+                val lx = w * 0.27f
+                val rx = w * 0.73f
+                // বামে: ঝুঁকে ফোন দেখছে
+                drawStickPerson(c, lx, cy + 20f, 0.95f, 0f, lean = 18f, stroke = dimStroke, fill = whiteFill)
+                c.drawRect(lx + 38f, cy + 8f, lx + 56f, cy + 36f, whiteStroke)
+                // ডানে: অ্যাক্টিভ হাঁটা/কাজ
+                drawStickPerson(c, rx, cy + 20f, 0.95f, phase * 1.3f, armsUp = sin(phase) > 0.3f, stroke = accentStroke, fill = accentFill)
+                c.drawText(scene.leftLabel.ifBlank { "LAZY" }.take(14), lx, cy + 185f, labelPaint)
+                c.drawText(scene.rightLabel.ifBlank { "FOCUSED" }.take(14), rx, cy + 185f, labelPaint)
+            }
+            "LIGHTBULB_IDEA" -> {
+                // মাথায় লাইটবাল্ব জ্বলে ওঠা
+                drawStickPerson(c, cx, cy + 60f, 1.1f, phase * 0.5f, armsUp = t > 0.45f, stroke = whiteStroke, fill = whiteFill)
+                val bx = cx
+                val by = cy - 125f
+                c.drawCircle(bx, by, 38f, if (t > 0.4f) accentStroke else whiteStroke)
+                c.drawRect(bx - 16f, by + 36f, bx + 16f, by + 54f, whiteFill)
+                if (t > 0.4f) {
+                    val rayLen = 22f + sin(phase * 2f) * 10f
+                    for (k in 0 until 8) {
+                        val a = (k * PI / 4.0).toFloat()
+                        c.drawLine(bx + cos(a) * 52f, by + sin(a) * 52f, bx + cos(a) * (52f + rayLen), by + sin(a) * (52f + rayLen), accentStroke)
+                    }
+                }
+            }
+            "CLOCK_TIME" -> {
+                // ঘড়ির কাঁটা ঘুরছে + স্টিক-ফিগার দৌড়াচ্ছে
+                val clockX = cx - 95f
+                val clockY = cy - 30f
+                c.drawCircle(clockX, clockY, 88f, whiteStroke)
+                val minA = (t * 6.0 * PI - PI / 2.0).toFloat()
+                val hrA = (t * 1.2 * PI - PI / 2.0).toFloat()
+                c.drawLine(clockX, clockY, clockX + cos(minA) * 66f, clockY + sin(minA) * 66f, accentStroke)
+                c.drawLine(clockX, clockY, clockX + cos(hrA) * 42f, clockY + sin(hrA) * 42f, whiteStroke)
+                val runX = cx + 40f + t * 130f
+                drawStickPerson(c, runX, cy + 35f, 0.95f, phase * 1.8f, lean = 16f, stroke = whiteStroke, fill = whiteFill)
+            }
+            "CROWN_WIN" -> {
+                // পডিয়ামে দাঁড়িয়ে জয় + মুকুট নেমে আসা
+                c.drawRect(cx - 95f, cy + 125f, cx + 95f, cy + 195f, whiteStroke)
+                drawStickPerson(c, cx, cy + 10f, 1.05f, phase * 0.6f, armsUp = true, stroke = whiteStroke, fill = whiteFill)
+                val crownY = cy - 190f + (t.coerceAtMost(0.6f) / 0.6f) * 72f
+                c.drawLine(cx - 34f, crownY, cx - 22f, crownY - 34f, accentStroke)
+                c.drawLine(cx - 22f, crownY - 34f, cx, crownY - 12f, accentStroke)
+                c.drawLine(cx, crownY - 12f, cx + 22f, crownY - 34f, accentStroke)
+                c.drawLine(cx + 22f, crownY - 34f, cx + 34f, crownY, accentStroke)
+                c.drawLine(cx - 34f, crownY, cx + 34f, crownY, accentStroke)
+            }
+            else -> {
+                // WALK_CLIMB: সিঁড়ি বেয়ে ওপরে উঠছে
+                val steps = 5
+                val startX = w * 0.16f
+                val startY = cy + 150f
+                val stepW = (w * 0.68f) / steps
+                val stepH = 48f
+                for (i in 0 until steps) {
+                    val sx = startX + i * stepW
+                    val sy = startY - i * stepH
+                    c.drawLine(sx, sy, sx + stepW, sy, whiteStroke)
+                    c.drawLine(sx + stepW, sy, sx + stepW, sy - stepH, whiteStroke)
+                }
+                val px = startX + 35f + t * (w * 0.56f)
+                val py = startY - 95f - t * (steps * stepH * 0.82f)
+                drawStickPerson(c, px, py, 0.92f, phase * 1.5f, lean = 10f, stroke = accentStroke, fill = accentFill)
+            }
+        }
+
+        // নিচের হলুদ বোল্ড ক্যাপশন
         if (caption.isNotBlank()) {
             val maxW = (w * 0.86f).toInt()
-            val layout = StaticLayout.Builder.obtain(caption, 0, caption.length, textPaint, maxW)
+            val layout = StaticLayout.Builder.obtain(caption, 0, caption.length, capPaint, maxW)
                 .setAlignment(Layout.Alignment.ALIGN_CENTER)
                 .setLineSpacing(6f, 1.0f)
                 .build()
             val padX = 28f
             val padY = 18f
-            val boxTop = if (isShorts) h * 0.70f else h * 0.76f
+            val boxTop = if (isShorts) h * 0.72f else h * 0.77f
             val boxLeft = (w - maxW) / 2f - padX
             val boxRight = (w + maxW) / 2f + padX
             val boxBottom = boxTop + layout.height + padY * 2
 
-            canvas.drawRoundRect(RectF(boxLeft, boxTop, boxRight, boxBottom), 24f, 24f, bgPaint)
-            canvas.save()
-            canvas.translate((w - maxW) / 2f, boxTop + padY)
-            layout.draw(canvas)
-            canvas.restore()
+            c.drawRoundRect(RectF(boxLeft, boxTop, boxRight, boxBottom), 22f, 22f, capBg)
+            c.save()
+            c.translate((w - maxW) / 2f, boxTop + padY)
+            layout.draw(c)
+            c.restore()
         }
+    }
+
+    private fun drawStickPerson(
+        c: Canvas,
+        x: Float,
+        y: Float,
+        scale: Float,
+        phase: Float,
+        lean: Float = 0f,
+        armsUp: Boolean = false,
+        armsForward: Boolean = false,
+        stroke: Paint,
+        fill: Paint
+    ) {
+        val headR = 26f * scale
+        val bodyH = 74f * scale
+        val limb = 56f * scale
+        val headX = x + lean * scale
+        val headY = y - bodyH - headR
+        val neckX = x + lean * 0.7f * scale
+        val neckY = y - bodyH
+
+        // মাথা ও শরীর
+        c.drawCircle(headX, headY, headR, stroke)
+        c.drawLine(neckX, neckY, x, y, stroke)
+
+        val swing = sin(phase) * 32f * scale
+        // হাত
+        when {
+            armsUp -> {
+                c.drawLine(neckX, neckY + 12f * scale, neckX - 42f * scale, neckY - 38f * scale, stroke)
+                c.drawLine(neckX, neckY + 12f * scale, neckX + 42f * scale, neckY - 38f * scale, stroke)
+            }
+            armsForward -> {
+                c.drawLine(neckX, neckY + 14f * scale, neckX + 54f * scale, neckY + 4f * scale, stroke)
+                c.drawLine(neckX, neckY + 14f * scale, neckX + 48f * scale, neckY + 26f * scale, stroke)
+            }
+            else -> {
+                c.drawLine(neckX, neckY + 14f * scale, neckX - 24f * scale + swing, neckY + limb, stroke)
+                c.drawLine(neckX, neckY + 14f * scale, neckX + 24f * scale - swing, neckY + limb, stroke)
+            }
+        }
+        // পা (হাঁটার অ্যানিমেশন)
+        c.drawLine(x, y, x - 18f * scale - swing, y + limb + 14f * scale, stroke)
+        c.drawLine(x, y, x + 18f * scale + swing, y + limb + 14f * scale, stroke)
     }
 
     private fun splitCaptions(text: String): List<String> {
