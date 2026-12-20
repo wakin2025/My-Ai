@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.media.MediaCodec
@@ -23,6 +24,7 @@ import android.text.TextPaint
 import java.io.File
 import java.io.FileInputStream
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
@@ -35,15 +37,18 @@ object Nabo3DEngine {
         val name: String,
         val pos: Vec3,
         val yawDeg: Float = 0f,
-        val action: String = "WALK", // IDLE, WALK, RUN, JUMP, WAVE, CHEER
+        val action: String = "WALK", // IDLE, WALK, RUN, JUMP, WAVE, CHEER, TALK
+        val expression: String = "HAPPY", // HAPPY, ANGRY, SHOCKED, LAUGH
+        val isSpeaking: Boolean = false,
         val shirtColor: Int = Color.parseColor("#2563EB"),
         val pantsColor: Int = Color.parseColor("#1E293B"),
         val skinColor: Int = Color.parseColor("#FACC15"),
+        val hatColor: Int = Color.parseColor("#EF4444"),
         val accentColor: Int = Color.parseColor("#FFE600")
     )
 
     data class Prop3D(
-        val kind: String, // TREE, MOUNTAIN, BLOCK
+        val kind: String, // TREE, MOUNTAIN, BLOCK, TOWER
         val pos: Vec3,
         val scale: Float = 1f,
         val color: Int = Color.parseColor("#16A34A")
@@ -62,20 +67,40 @@ object Nabo3DEngine {
         val durationSec: Float = 5.5f,
         val skyTop: Int = Color.parseColor("#0EA5E9"),
         val skyBottom: Int = Color.parseColor("#E0F2FE"),
+        val groundTop: Int = Color.parseColor("#166534"),
+        val groundBottom: Int = Color.parseColor("#14532D"),
         val cameraStart: Camera3D = Camera3D(yawDeg = -25f, pitchDeg = 16f, distance = 10.5f),
         val cameraEnd: Camera3D = Camera3D(yawDeg = 25f, pitchDeg = 18f, distance = 8.2f),
         val characters: List<CharacterRig>,
-        val props: List<Prop3D> = defaultProps()
+        val props: List<Prop3D> = propsForTheme("FOREST")
     )
 
-    fun defaultProps(): List<Prop3D> = listOf(
-        Prop3D("TREE", Vec3(-4.5f, 0f, -3.5f), 1.1f, Color.parseColor("#15803D")),
-        Prop3D("TREE", Vec3(4.8f, 0f, -2.5f), 1.25f, Color.parseColor("#16A34A")),
-        Prop3D("TREE", Vec3(-2.5f, 0f, 4.2f), 0.9f, Color.parseColor("#22C55E")),
-        Prop3D("MOUNTAIN", Vec3(-9.5f, 0f, -12f), 3.4f, Color.parseColor("#475569")),
-        Prop3D("MOUNTAIN", Vec3(7.5f, 0f, -14f), 4.0f, Color.parseColor("#334155")),
-        Prop3D("BLOCK", Vec3(0f, 0.35f, -5.5f), 1.2f, Color.parseColor("#F59E0B"))
-    )
+    fun propsForTheme(theme: String): List<Prop3D> = when (theme.uppercase()) {
+        "CITY" -> listOf(
+            Prop3D("TOWER", Vec3(-6.5f, 0f, -8f), 1.6f, Color.parseColor("#475569")),
+            Prop3D("TOWER", Vec3(0f, 0f, -11f), 2.1f, Color.parseColor("#334155")),
+            Prop3D("TOWER", Vec3(6.8f, 0f, -7.5f), 1.4f, Color.parseColor("#64748B")),
+            Prop3D("BLOCK", Vec3(-3.2f, 0.35f, 2.5f), 0.9f, Color.parseColor("#F59E0B"))
+        )
+        "MOUNTAIN" -> listOf(
+            Prop3D("MOUNTAIN", Vec3(-9.5f, 0f, -12f), 3.8f, Color.parseColor("#475569")),
+            Prop3D("MOUNTAIN", Vec3(0f, 0f, -15f), 4.6f, Color.parseColor("#1E293B")),
+            Prop3D("MOUNTAIN", Vec3(8.5f, 0f, -11f), 3.5f, Color.parseColor("#64748B")),
+            Prop3D("TREE", Vec3(-4.2f, 0f, -2.5f), 0.95f, Color.parseColor("#15803D"))
+        )
+        "ARENA" -> listOf(
+            Prop3D("BLOCK", Vec3(-5.5f, 0.4f, -4f), 1.4f, Color.parseColor("#DC2626")),
+            Prop3D("BLOCK", Vec3(5.5f, 0.4f, -4f), 1.4f, Color.parseColor("#2563EB")),
+            Prop3D("BLOCK", Vec3(0f, 0.5f, -7.5f), 2.0f, Color.parseColor("#F59E0B"))
+        )
+        else -> listOf(
+            Prop3D("TREE", Vec3(-4.5f, 0f, -3.5f), 1.15f, Color.parseColor("#15803D")),
+            Prop3D("TREE", Vec3(4.8f, 0f, -2.5f), 1.3f, Color.parseColor("#16A34A")),
+            Prop3D("TREE", Vec3(-2.5f, 0f, 4.2f), 0.9f, Color.parseColor("#22C55E")),
+            Prop3D("MOUNTAIN", Vec3(-8.5f, 0f, -13f), 3.4f, Color.parseColor("#475569")),
+            Prop3D("BLOCK", Vec3(0f, 0.35f, -5.5f), 1.2f, Color.parseColor("#F59E0B"))
+        )
+    }
 
     fun renderMp4(
         ctx: Context,
@@ -106,7 +131,7 @@ object Nabo3DEngine {
         val totalFrames = (audioSec * fps).toInt().coerceIn(fps * 6, fps * 180)
         val captionChunks = splitCaptions(captionText)
 
-        val tempFile = File(ctx.cacheDir, "${fileNameBase}_3d.mp4")
+        val tempFile = File(ctx.cacheDir, "${fileNameBase}_3d_v2.mp4")
         if (tempFile.exists()) tempFile.delete()
 
         var videoCodec: MediaCodec? = null
@@ -117,7 +142,7 @@ object Nabo3DEngine {
         try {
             val vFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                setInteger(MediaFormat.KEY_BIT_RATE, 3_600_000)
+                setInteger(MediaFormat.KEY_BIT_RATE, 3_800_000)
                 setInteger(MediaFormat.KEY_FRAME_RATE, fps)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
             }
@@ -301,7 +326,7 @@ object Nabo3DEngine {
 
                 if (f % (fps * 2) == 0) {
                     val pct = 45 + ((f * 53) / totalFrames)
-                    onProgress?.invoke(pct.coerceAtMost(98), "Nabo 3D Engine রেন্ডার করছে...", 6)
+                    onProgress?.invoke(pct.coerceAtMost(98), "Nabo 3D v2 রেন্ডার করছে...", 6)
                 }
             }
             drainVideo(true)
@@ -339,16 +364,18 @@ object Nabo3DEngine {
         }
         c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), skyPaint)
 
+        // সূর্য / গ্লো
+        val sun = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#66FEF08A") }
+        c.drawCircle(w * 0.82f, h * 0.16f, if (isShorts) 72f else 92f, sun)
+
         val cam = lerpCamera(scene.cameraStart, scene.cameraEnd, t)
         val horizonY = h * (if (isShorts) 0.44f else 0.48f)
 
-        // গ্রাউন্ড প্লেন
         val groundPaint = Paint().apply {
-            shader = LinearGradient(0f, horizonY, 0f, h.toFloat(), Color.parseColor("#166534"), Color.parseColor("#14532D"), Shader.TileMode.CLAMP)
+            shader = LinearGradient(0f, horizonY, 0f, h.toFloat(), scene.groundTop, scene.groundBottom, Shader.TileMode.CLAMP)
         }
         c.drawRect(0f, horizonY, w.toFloat(), h.toFloat(), groundPaint)
 
-        // 3D গ্রিড লাইন
         val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#38FFFFFF")
             strokeWidth = 2f
@@ -359,7 +386,6 @@ object Nabo3DEngine {
             if (p1 != null && p2 != null) c.drawLine(p1.first, p1.second, p2.first, p2.second, gridPaint)
         }
 
-        // Depth-sorted draw list (Painter's algorithm)
         data class DrawItem(val depth: Float, val draw: () -> Unit)
         val items = ArrayList<DrawItem>()
 
@@ -371,9 +397,9 @@ object Nabo3DEngine {
         for ((idx, rig) in scene.characters.withIndex()) {
             val moved = rig.copy(
                 pos = when (rig.action.uppercase()) {
-                    "WALK" -> Vec3(rig.pos.x + (t - 0.5f) * 3.2f, rig.pos.y, rig.pos.z)
-                    "RUN" -> Vec3(rig.pos.x + (t - 0.5f) * 6.0f, rig.pos.y, rig.pos.z)
-                    "JUMP" -> Vec3(rig.pos.x, rig.pos.y + kotlin.math.abs(sin(t * PI * 2.0)).toFloat() * 1.4f, rig.pos.z)
+                    "WALK" -> Vec3(rig.pos.x + (t - 0.5f) * 2.8f, rig.pos.y, rig.pos.z)
+                    "RUN" -> Vec3(rig.pos.x + (t - 0.5f) * 5.6f, rig.pos.y, rig.pos.z)
+                    "JUMP" -> Vec3(rig.pos.x, rig.pos.y + abs(sin(t * PI * 2.0)).toFloat() * 1.4f, rig.pos.z)
                     else -> rig.pos
                 }
             )
@@ -384,7 +410,6 @@ object Nabo3DEngine {
         items.sortByDescending { it.depth }
         for (item in items) item.draw()
 
-        // ওপরের ব্যানার টাইটেল
         if (scene.title.isNotBlank()) {
             val maxW = (w * 0.88f).toInt()
             val layout = StaticLayout.Builder.obtain(scene.title, 0, scene.title.length, titlePaint, maxW)
@@ -396,7 +421,6 @@ object Nabo3DEngine {
             c.restore()
         }
 
-        // নিচের ক্যাপশন
         if (caption.isNotBlank()) {
             val maxW = (w * 0.86f).toInt()
             val layout = StaticLayout.Builder.obtain(caption, 0, caption.length, capPaint, maxW)
@@ -421,6 +445,9 @@ object Nabo3DEngine {
 
     private fun drawProp3D(c: Canvas, prop: Prop3D, cam: Camera3D, w: Int, h: Int) {
         when (prop.kind.uppercase()) {
+            "TOWER" -> {
+                drawBox3D(c, Vec3(prop.pos.x, prop.pos.y + 2.2f * prop.scale, prop.pos.z), Vec3(2.2f * prop.scale, 4.4f * prop.scale, 2.2f * prop.scale), cam, w, h, prop.color)
+            }
             "MOUNTAIN" -> {
                 val baseL = project(Vec3(prop.pos.x - 2.6f * prop.scale, 0f, prop.pos.z), cam, w, h) ?: return
                 val baseR = project(Vec3(prop.pos.x + 2.6f * prop.scale, 0f, prop.pos.z), cam, w, h) ?: return
@@ -469,7 +496,6 @@ object Nabo3DEngine {
             else -> sin(t * 2.5f) * 0.08f
         }
 
-        // শ্যাডো
         val sh = project(Vec3(rig.pos.x, 0.02f, rig.pos.z), cam, w, h)
         if (sh != null) {
             val sp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#55000000") }
@@ -485,30 +511,62 @@ object Nabo3DEngine {
         val legSwingL = swing
         val legSwingR = -swing
         val armSwingL = if (rig.action.uppercase() == "CHEER") 2.6f else -swing * 0.9f
-        val armSwingR = if (rig.action.uppercase() == "WAVE") 2.4f + sin(t * 12f) * 0.4f else swing * 0.9f
+        val armSwingR = if (rig.action.uppercase() == "WAVE" || rig.isSpeaking) 2.2f + sin(t * 11f) * 0.45f else swing * 0.9f
 
-        // পা ২টি
+        // পা
         drawBox3D(c, worldOffset(-0.26f, 0.45f, sin(legSwingL) * 0.35f), Vec3(0.42f, 0.9f, 0.42f), cam, w, h, rig.pantsColor)
         drawBox3D(c, worldOffset(0.26f, 0.45f, sin(legSwingR) * 0.35f), Vec3(0.42f, 0.9f, 0.42f), cam, w, h, rig.pantsColor)
 
-        // শরীর (Torso)
+        // শরীর
         drawBox3D(c, worldOffset(0f, 1.45f, 0f), Vec3(1.05f, 1.1f, 0.58f), cam, w, h, rig.shirtColor)
 
-        // হাত ২টি
+        // হাত
         val armLY = if (rig.action.uppercase() == "CHEER") 2.15f else 1.45f
         val armRY = if (rig.action.uppercase() == "WAVE") 2.15f else 1.45f
         drawBox3D(c, worldOffset(-0.78f, armLY, sin(armSwingL) * 0.35f), Vec3(0.38f, 0.95f, 0.38f), cam, w, h, rig.skinColor)
         drawBox3D(c, worldOffset(0.78f, armRY, sin(armSwingR) * 0.35f), Vec3(0.38f, 0.95f, 0.38f), cam, w, h, rig.skinColor)
 
-        // মাথা (Head) + চোখ
-        val headCenter = worldOffset(0f, 2.45f, 0f)
-        drawBox3D(c, headCenter, Vec3(0.85f, 0.85f, 0.85f), cam, w, h, rig.skinColor)
-        val eyeL = project(worldOffset(-0.18f, 2.52f, 0.44f), cam, w, h)
-        val eyeR = project(worldOffset(0.18f, 2.52f, 0.44f), cam, w, h)
+        // মাথা + হ্যাট
+        drawBox3D(c, worldOffset(0f, 2.45f, 0f), Vec3(0.85f, 0.85f, 0.85f), cam, w, h, rig.skinColor)
+        drawBox3D(c, worldOffset(0f, 2.98f, 0f), Vec3(0.92f, 0.24f, 0.92f), cam, w, h, rig.hatColor)
+
+        // চোখ ও ভ্রু (Expression)
+        val eyeL = project(worldOffset(-0.20f, 2.54f, 0.44f), cam, w, h)
+        val eyeR = project(worldOffset(0.20f, 2.54f, 0.44f), cam, w, h)
+        val mouth = project(worldOffset(0f, 2.24f, 0.44f), cam, w, h)
         if (eyeL != null && eyeR != null) {
-            val ep = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#111827") }
-            c.drawCircle(eyeL.first, eyeL.second, 5.5f, ep)
-            c.drawCircle(eyeR.first, eyeR.second, 5.5f, ep)
+            val isBlink = (t % 3.4f) > 3.28f
+            val eyePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#111827")
+                strokeWidth = 4f
+            }
+            if (isBlink) {
+                c.drawLine(eyeL.first - 6f, eyeL.second, eyeL.first + 6f, eyeL.second, eyePaint)
+                c.drawLine(eyeR.first - 6f, eyeR.second, eyeR.first + 6f, eyeR.second, eyePaint)
+            } else {
+                val r = if (rig.expression.uppercase() == "SHOCKED") 8.5f else 5.8f
+                c.drawCircle(eyeL.first, eyeL.second, r, eyePaint)
+                c.drawCircle(eyeR.first, eyeR.second, r, eyePaint)
+            }
+
+            if (rig.expression.uppercase() == "ANGRY") {
+                val brow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.parseColor("#111827")
+                    strokeWidth = 5f
+                    strokeCap = Paint.Cap.ROUND
+                }
+                c.drawLine(eyeL.first - 9f, eyeL.second - 13f, eyeL.first + 8f, eyeL.second - 7f, brow)
+                c.drawLine(eyeR.first + 9f, eyeR.second - 13f, eyeR.first - 8f, eyeR.second - 7f, brow)
+            }
+        }
+
+        // Lip-Sync মুখ
+        if (mouth != null) {
+            val mouthPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#450A0A") }
+            val openAmt = if (rig.isSpeaking) (0.35f + 0.65f * abs(sin(t * 16f))) else 0.15f
+            val mw = if (rig.expression.uppercase() == "LAUGH") 22f else 15f
+            val mh = 5f + openAmt * 14f
+            c.drawOval(RectF(mouth.first - mw, mouth.second - mh, mouth.first + mw, mouth.second + mh), mouthPaint)
         }
     }
 
@@ -550,7 +608,6 @@ object Nabo3DEngine {
             c.drawPath(path, p)
         }
 
-        // Top, Front, Side faces
         quad(4, 5, 6, 7, 1.15f)
         quad(0, 1, 2, 3, 1.0f)
         quad(1, 5, 6, 2, 0.78f)
@@ -599,21 +656,21 @@ object Nabo3DEngine {
         Scene3D(
             title = "Chapter 1: The Journey Begins",
             durationSec = 5f,
-            characters = listOf(CharacterRig("Hero", Vec3(0f, 0f, 0f), action = "WALK"))
+            characters = listOf(CharacterRig("Hero", Vec3(0f, 0f, 0f), action = "WALK", isSpeaking = true))
         ),
         Scene3D(
             title = "Chapter 2: Speed Up!",
             durationSec = 5f,
             characters = listOf(
-                CharacterRig("Hero", Vec3(-1.2f, 0f, 0f), action = "RUN", shirtColor = Color.parseColor("#EF4444")),
-                CharacterRig("Buddy", Vec3(1.5f, 0f, -0.5f), action = "JUMP", shirtColor = Color.parseColor("#10B981"))
+                CharacterRig("Hero", Vec3(-1.2f, 0f, 0f), action = "RUN", expression = "SHOCKED", shirtColor = Color.parseColor("#EF4444")),
+                CharacterRig("Buddy", Vec3(1.5f, 0f, -0.5f), action = "JUMP", expression = "LAUGH", isSpeaking = true, shirtColor = Color.parseColor("#10B981"))
             )
         ),
         Scene3D(
             title = "Chapter 3: Victory!",
             durationSec = 5f,
             characters = listOf(
-                CharacterRig("Hero", Vec3(0f, 0f, 0f), action = "CHEER", shirtColor = Color.parseColor("#F59E0B"))
+                CharacterRig("Hero", Vec3(0f, 0f, 0f), action = "CHEER", expression = "HAPPY", isSpeaking = true, shirtColor = Color.parseColor("#F59E0B"))
             )
         )
     )
