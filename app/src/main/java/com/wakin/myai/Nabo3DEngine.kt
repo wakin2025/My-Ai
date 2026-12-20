@@ -419,7 +419,7 @@ object Nabo3DEngine {
         }
     }
 
-    private fun drawProp3D(c: Canvas, prop: Scene3D.let { Prop3D } , cam: Camera3D, w: Int, h: Int) {
+    private fun drawProp3D(c: Canvas, prop: Prop3D, cam: Camera3D, w: Int, h: Int) {
         when (prop.kind.uppercase()) {
             "MOUNTAIN" -> {
                 val baseL = project(Vec3(prop.pos.x - 2.6f * prop.scale, 0f, prop.pos.z), cam, w, h) ?: return
