@@ -370,7 +370,7 @@ object VideoMakerHelper {
                 c.drawCircle(bx, by, 54f, whiteStroke)
                 val ang = t * 8f
                 c.drawLine(bx, by, bx + cos(ang) * 42f, by + sin(ang) * 42f, dimStroke)
-                drawStickPerson(c, bx - 78f, by + 18f, 1.0f, phase, lean = 26f, armsForward = true, whiteStroke, whiteFill)
+                drawStickPerson(c, bx - 78f, by + 18f, 1.0f, phase, lean = 26f, armsForward = true, stroke = whiteStroke, fill = whiteFill)
             }
             "SCALE_BALANCE" -> {
                 // দাঁড়িপাল্লা ওঠানামা
