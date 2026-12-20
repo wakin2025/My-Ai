@@ -115,8 +115,9 @@ class MainActivity : Activity() {
         val thinkRule = if (thinkMode) {
             " THINKING MODE IS ON: Reason deeply and verify every step for math, logic, analysis, or coding before giving a thorough, rock-solid answer."
         } else ""
+        val heartBrain = NaboHeartEngine.buildHeartAndBrainPrompt(this)
 
-        return SYSTEM + langRule + memRule + recallRule + screenRule + projRule + knowledgeRule + styleRule + thinkRule +
+        return SYSTEM + heartBrain + langRule + memRule + recallRule + screenRule + projRule + knowledgeRule + styleRule + thinkRule +
             " Current time: $now (24-hour, $tod). " +
             "CRITICAL: Whenever the user asks to play a song, open an app, search, call, type text, open a chat, send or schedule a message, or do any phone action (in Bangla, Hindi, English, or with typos), NEVER just reply with text — ALWAYS invoke the function call immediately on the very first message! " +
             "AUTONOMOUS AGENT RULE: For ANY multi-step or complex phone task (like playing a song on YouTube and skipping ads/popups, navigating inside settings, finding and clicking something across screens, or when the user asks you to think and finish a task on your own), call run_autonomous_task with the full clear goal! " +
@@ -2147,6 +2148,7 @@ class MainActivity : Activity() {
         val hasPending = pendingMediaB64 != null
         if (text.isEmpty() && !hasPending) return
         lastUserText = text
+        NaboHeartEngine.onUserMessage(this, text)
 
         if (hasPending) {
             val b64 = pendingMediaB64!!
@@ -2331,7 +2333,7 @@ class MainActivity : Activity() {
         conn.doOutput = true
 
         val genConfig = JSONObject()
-            .put("temperature", if (thinkMode) 0.35 else 0.65)
+            .put("temperature", if (thinkMode) 0.35 else 0.78)
             .put("topP", 0.95)
             .put("maxOutputTokens", 4096)
 
