@@ -3,6 +3,7 @@ package com.wakin.myai
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -41,7 +42,6 @@ object YouTubeStudioHelper {
         val channels: Int
     )
 
-    // ১ ক্লিকে Plotagon Story বা MJOC2 ওপেন করার হেল্পার (ইনস্টল না থাকলে Play Store খুলবে)
     fun open3DCartoonApp(ctx: Context, appName: String) {
         val pkg = if (appName.lowercase().contains("mjoc")) {
             "com.makejokeof.mjoc2"
@@ -221,7 +221,7 @@ Write a clear, practical, motivating audit in natural Bangla (no markdown stars 
                 val q = if (is3DMode) {
                     "top 5 viral YouTube Shorts funny 3D cartoon animation story hooks about $topic"
                 } else {
-                    "top 5 viral YouTube Shorts minimalist stick figure motivational psychology hooks about $topic"
+                    "top 5 viral YouTube Shorts motivational psychology hooks about $topic"
                 }
                 LiveSearchHelper.search(ctx, primaryKey, q).take(800)
             } catch (_: Exception) { "" }
@@ -234,22 +234,18 @@ Write a clear, practical, motivating audit in natural Bangla (no markdown stars 
 
         val modeDirective = if (is3DMode) {
             """
-MODE: 3D CARTOON DIRECTOR (Plotagon Story / MJOC2) + AUTO STICK-FIGURE PREVIEW.
-Also fill "cartoon_3d_guide" with:
-- Best free app to use (Plotagon Story or MJOC2)
-- 2 to 3 characters with names & looks
-- Scene/Location (e.g. Classroom, Street, Tea Stall, Living Room)
-- Line-by-line funny/engaging dialogue with [Expression: Happy/Angry/Shocked/Laughing] so Wakin can make the 3D cartoon in 5 minutes!
+MODE: NABO 3D ENGINE AUTO-RENDER + PLOTAGON / MJOC2 DIRECTOR GUIDE.
+Also fill "cartoon_3d_guide" with best free app (Plotagon Story or MJOC2), characters, scene/location, and line-by-line dialogue with expressions.
             """.trimIndent()
         } else {
             """
-MODE: MINIMALIST BLACK & WHITE STICK-FIGURE MOTIVATIONAL ANIMATION (like @SimplyAnimatedVisuals) loved by kids, students, and adults.
+MODE: NABO 3D ENGINE MOTIVATIONAL STORY AUTO-RENDER.
 Set "cartoon_3d_guide" to "".
             """.trimIndent()
         }
 
         val prompt = """
-You are Nabo's Master Viral YouTube Director & Growth Hacker.
+You are Nabo's Master 3D Animation Director & Viral YouTube Growth Hacker.
 Topic: "$topic"
 Format: $durationHint
 Target Language: $language
@@ -262,18 +258,11 @@ ${ytResearch.ifBlank { "Use your deep viral YouTube psychology & storytelling kn
 
 $avoidBlock
 
-AVAILABLE ANIMATED STICK-FIGURE SCENE TYPES (pick 6 to 8 scenes matching your story):
-- WALK_CLIMB (stick figure climbing stairs step by step)
-- PUSH_BOULDER (stick figure pushing a heavy rolling boulder uphill)
-- SCALE_BALANCE (balancing scale tipping between leftLabel and rightLabel)
-- BATTERY_CHARGE (battery charging up while stick figure cheers)
-- VS_COMPARE (split-screen: leftLabel lazy vs rightLabel focused)
-- LIGHTBULB_IDEA (stick figure getting a glowing bright idea)
-- CLOCK_TIME (ticking clock while stick figure runs forward)
-- CROWN_WIN (stick figure winning on podium as crown floats down)
+AVAILABLE 3D ACTIONS: IDLE, WALK, RUN, JUMP, WAVE, CHEER
+AVAILABLE 3D SKY THEMES: DAY, SUNSET, NIGHT, NEON
 
 Write top5_analysis, title, hook, voiceover, cartoon_3d_guide, description, music_recommendation, and viral_growth_plan strictly in $language (NO markdown stars *).
-For stick_scenes: keep topTitle, leftLabel, and rightLabel very short (2 to 4 punchy words).
+For scenes_3d: generate 4 to 6 scenes with short title, durationSec (4.0 to 7.0), skyTheme, action, yawStart, yawEnd, and shirtHex (e.g. #2563EB, #EF4444, #10B981, #F59E0B).
 
 Return ONLY ONE valid JSON object (no markdown, no backticks):
 {
@@ -281,26 +270,22 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
   "title": "High-CTR clickable title in $language",
   "hook": "First 3-second scroll-stopping hook in $language",
   "voiceover": "Clean, punchy, emotional storytelling narration in $language including hook and ending comment/subscribe CTA (NO brackets, NO labels, NO emojis, NO stars)",
-  "cartoon_3d_guide": "Complete Plotagon/MJOC2 character setup + scene + line-by-line dialogue with expressions in $language (or empty string if motivational stick mode)",
+  "cartoon_3d_guide": "Complete Plotagon/MJOC2 character setup + scene + line-by-line dialogue in $language (or empty string)",
   "description": "SEO-friendly YouTube description in $language",
-  "hashtags": "#shorts #animation #viral #story",
+  "hashtags": "#shorts #3danimation #viral #story",
   "tags": "comma separated 12 SEO tags",
   "music_recommendation": "Copyright-free background music vibe, 2-3 YouTube Shorts Add Sound keywords, and volume (12-15%) in $language",
   "viral_growth_plan": "Best Bangladesh upload time, exact pinned comment to boost comments, and 2 tips to grow subscribers fast in $language",
-  "stick_scenes": [
-    {"type": "VS_COMPARE", "topTitle": "Short punchy heading", "leftLabel": "LAZY", "rightLabel": "FOCUSED"},
-    {"type": "PUSH_BOULDER", "topTitle": "Short punchy heading", "leftLabel": "", "rightLabel": ""},
-    {"type": "CLOCK_TIME", "topTitle": "Short punchy heading", "leftLabel": "", "rightLabel": ""},
-    {"type": "SCALE_BALANCE", "topTitle": "Short punchy heading", "leftLabel": "WORDS", "rightLabel": "ACTION"},
-    {"type": "LIGHTBULB_IDEA", "topTitle": "Short punchy heading", "leftLabel": "", "rightLabel": ""},
-    {"type": "WALK_CLIMB", "topTitle": "Short punchy heading", "leftLabel": "", "rightLabel": ""},
-    {"type": "BATTERY_CHARGE", "topTitle": "Short punchy heading", "leftLabel": "", "rightLabel": ""},
-    {"type": "CROWN_WIN", "topTitle": "Short punchy heading", "leftLabel": "", "rightLabel": ""}
+  "scenes_3d": [
+    {"title": "Scene 1", "durationSec": 5.5, "skyTheme": "DAY", "action": "WALK", "yawStart": -25.0, "yawEnd": 15.0, "shirtHex": "#2563EB"},
+    {"title": "Scene 2", "durationSec": 6.0, "skyTheme": "SUNSET", "action": "RUN", "yawStart": -15.0, "yawEnd": 25.0, "shirtHex": "#EF4444"},
+    {"title": "Scene 3", "durationSec": 5.5, "skyTheme": "NEON", "action": "JUMP", "yawStart": 20.0, "yawEnd": -20.0, "shirtHex": "#10B981"},
+    {"title": "Scene 4", "durationSec": 6.0, "skyTheme": "DAY", "action": "CHEER", "yawStart": -10.0, "yawEnd": 18.0, "shirtHex": "#F59E0B"}
   ]
 }
 """.trimIndent()
 
-        val stepMsg = if (is3DMode) "3D কার্টুন স্ক্রিপ্ট ও ডায়ালগ তৈরি করছি..." else "অ্যানিমেশন স্ক্রিপ্ট ও সিন তৈরি করছি..."
+        val stepMsg = if (is3DMode) "3D কার্টুন স্ক্রিপ্ট ও ডায়ালগ তৈরি করছি..." else "3D অ্যানিমেশন স্ক্রিপ্ট তৈরি করছি..."
         onProgress?.invoke(18, stepMsg, 24)
         var pack: JSONObject? = null
         for (retry in 1..3) {
@@ -361,23 +346,9 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
         val musicAdvice = data.optString("music_recommendation", "").replace("*", "").trim()
         val growthPlan = data.optString("viral_growth_plan", "").replace("*", "").trim()
 
-        val scenesList = ArrayList<VideoMakerHelper.StickScene>()
-        val sArr = data.optJSONArray("stick_scenes")
-        if (sArr != null) {
-            for (i in 0 until minOf(sArr.length(), 8)) {
-                val obj = sArr.optJSONObject(i) ?: continue
-                scenesList.add(
-                    VideoMakerHelper.StickScene(
-                        type = obj.optString("type", "WALK_CLIMB"),
-                        topTitle = obj.optString("topTitle", "").trim(),
-                        leftLabel = obj.optString("leftLabel", "").trim(),
-                        rightLabel = obj.optString("rightLabel", "").trim()
-                    )
-                )
-            }
-        }
+        val scenes3D = parseScenes3D(data.optJSONArray("scenes_3d"))
 
-        val safeBase = topic.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").ifBlank { "YT_Anim" }.take(20)
+        val safeBase = topic.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").ifBlank { "YT_3D" }.take(20)
         val stamp = (System.currentTimeMillis() % 10000).toString()
 
         onProgress?.invoke(26, "স্ক্রিপ্ট ও ভাইরাল প্ল্যান সেভ করছি...", 18)
@@ -414,10 +385,10 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
             saveDownloadFile(ctx, "${safeBase}_Voice_$stamp.wav", "audio/wav", wav)
         } else ""
 
-        onProgress?.invoke(44, "স্টিক-ফিগার অ্যানিমেশন ভিডিও বানাচ্ছি...", 10)
-        val videoPath = VideoMakerHelper.createStickFigureMp4(
+        onProgress?.invoke(44, "Nabo 3D Engine দিয়ে ভিডিও রেন্ডার করছি...", 10)
+        val videoPath = Nabo3DEngine.renderMp4(
             ctx = ctx,
-            scenes = scenesList,
+            scenes = scenes3D,
             pcmAudio = audioData?.pcm,
             captionText = voiceover,
             isShorts = isShorts,
@@ -430,11 +401,7 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
         onProgress?.invoke(99, "সব ফাইল রেডি!", 1)
 
         val summaryReply = buildString {
-            if (is3DMode) {
-                append("তোমার 3D কার্টুন ডিরেক্টর প্যাক (Plotagon / MJOC2) + অটো স্টিক-ফিগার ভিডিও দুটোই রেডি!\n\n")
-            } else {
-                append("তোমার মুভিং স্টিক-ফিগার অ্যানিমেশন + ভয়েসওভার + ক্যাপশন ভিডিও রেডি!\n\n")
-            }
+            append("Nabo 3D Engine দিয়ে তোমার 3D ভিডিও + ভয়েসওভার + ক্যাপশন রেডি!\n\n")
             if (top5Analysis.isNotEmpty()) append("টপ ৫ অ্যানালাইসিস:\n$top5Analysis\n\n")
             append("টাইটেল: $title\n\n")
             append("হুক: $hook\n\n")
@@ -442,7 +409,7 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
                 append("3D কার্টুন গাইড (Plotagon Story / MJOC2-তে বসাও):\n$cartoon3DGuide\n\n")
             }
             if (videoPath.isNotEmpty()) {
-                append("রেডি MP4 অ্যানিমেশন ভিডিও (০% ওয়াটারমার্ক): $videoPath\n")
+                append("রেডি 3D MP4 ভিডিও (০% ওয়াটারমার্ক): $videoPath\n")
             }
             append("স্ক্রিপ্ট ও SEO: $scriptPath\n")
             if (audioPath.isNotEmpty()) append("ভয়েসওভার অডিও: $audioPath\n\n")
@@ -452,15 +419,68 @@ Return ONLY ONE valid JSON object (no markdown, no backticks):
             if (musicAdvice.isNotEmpty()) {
                 append("ভাইরাল মিউজিক সাজেশন:\n$musicAdvice\n\n")
             }
-            if (is3DMode) {
-                append("টিপ: Plotagon Story বা MJOC2-তে ওপরের ডায়ালগ আর অডিও বসিয়ে 3D কার্টুন এক্সপোর্ট করো, তারপর VN বা YouCut-এ হালকা মিউজিক দিয়ে আপলোড করো!")
-            } else {
-                append("টিপ: ভিডিওটা সরাসরি YouTube Shorts-এ আপলোড করার সময় Add Sound থেকে Slowed Phonk / Motivational মিউজিক ১২-১৫% ভলিউমে বসিয়ে দাও!")
-            }
+            append("টিপ: গ্যালারির Movies/Nabo থেকে 3D MP4 নিয়ে YouTube Shorts-এ আপলোড করার সময় Add Sound থেকে ব্যাকগ্রাউন্ড মিউজিক ১২-১৫% ভলিউমে বসিয়ে দাও!")
         }
 
-        val note = if (is3DMode) "3D Script + MP4 Ready" else "Stick Animation Ready: $videoPath"
-        return StudioResult(summaryReply, note)
+        return StudioResult(summaryReply, "Nabo 3D Ready: $videoPath")
+    }
+
+    private fun parseScenes3D(arr: JSONArray?): List<Nabo3DEngine.Scene3D> {
+        if (arr == null || arr.length() == 0) return Nabo3DEngine.defaultStoryScenes()
+        val list = ArrayList<Nabo3DEngine.Scene3D>()
+        for (i in 0 until minOf(arr.length(), 6)) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val title = obj.optString("title", "Scene ${i + 1}").trim()
+            val dur = obj.optDouble("durationSec", 5.5).toFloat().coerceIn(3.5f, 10.0f)
+            val action = obj.optString("action", "WALK").uppercase()
+            val yawStart = obj.optDouble("yawStart", -22.0).toFloat().coerceIn(-55f, 55f)
+            val yawEnd = obj.optDouble("yawEnd", 22.0).toFloat().coerceIn(-55f, 55f)
+            val shirtColor = parseColorSafe(obj.optString("shirtHex", "#2563EB"), Color.parseColor("#2563EB"))
+
+            val (skyTop, skyBottom) = when (obj.optString("skyTheme", "DAY").uppercase()) {
+                "SUNSET" -> Color.parseColor("#F97316") to Color.parseColor("#FDE68A")
+                "NIGHT" -> Color.parseColor("#0F172A") to Color.parseColor("#312E81")
+                "NEON" -> Color.parseColor("#4C1D95") to Color.parseColor("#06B6D4")
+                else -> Color.parseColor("#0EA5E9") to Color.parseColor("#E0F2FE")
+            }
+
+            val chars = listOf(
+                Nabo3DEngine.CharacterRig(
+                    name = "Hero",
+                    pos = Nabo3DEngine.Vec3(-0.7f, 0f, 0f),
+                    action = action,
+                    shirtColor = shirtColor
+                ),
+                Nabo3DEngine.CharacterRig(
+                    name = "Buddy",
+                    pos = Nabo3DEngine.Vec3(1.6f, 0f, -0.8f),
+                    action = if (action == "RUN") "JUMP" else "WAVE",
+                    shirtColor = Color.parseColor("#10B981")
+                )
+            )
+
+            list.add(
+                Nabo3DEngine.Scene3D(
+                    title = title,
+                    durationSec = dur,
+                    skyTop = skyTop,
+                    skyBottom = skyBottom,
+                    cameraStart = Nabo3DEngine.Camera3D(yawDeg = yawStart, pitchDeg = 16f, distance = 10.2f),
+                    cameraEnd = Nabo3DEngine.Camera3D(yawDeg = yawEnd, pitchDeg = 18f, distance = 8.0f),
+                    characters = chars
+                )
+            )
+        }
+        return if (list.isEmpty()) Nabo3DEngine.defaultStoryScenes() else list
+    }
+
+    private fun parseColorSafe(hex: String, fallback: Int): Int {
+        return try {
+            val clean = if (hex.startsWith("#")) hex else "#$hex"
+            Color.parseColor(clean)
+        } catch (_: Exception) {
+            fallback
+        }
     }
 
     private fun generateOfflineTtsAudio(ctx: Context, text: String, language: String): AudioData? {
