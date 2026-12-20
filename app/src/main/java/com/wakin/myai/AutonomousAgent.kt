@@ -34,18 +34,13 @@ object ModelManager {
     private const val KEY_THINK = "working_think_model"
 
     private val FAST_MODELS = listOf(
-        "gemini-2.5-flash-lite",
         "gemini-2.5-flash",
-        "gemini-3.5-flash-lite",
-        "gemini-3.8-flash",
-        "gemini-3.1-flash-lite"
+        "gemini-2.5-flash-lite"
     )
 
     private val THINK_MODELS = listOf(
         "gemini-2.5-flash",
-        "gemini-3.8-flash",
-        "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite"
+        "gemini-2.5-pro"
     )
 
     fun getModels(ctx: Context, think: Boolean = false): List<String> {
