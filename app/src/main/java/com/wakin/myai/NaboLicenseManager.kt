@@ -28,10 +28,9 @@ import kotlin.concurrent.thread
 
 object NaboLicenseManager {
 
-    // এখানে তোমার Google Apps Script-এর /exec লিংক বসাও
-    private const val SCRIPT_URL = "https://script.google.com/macros/s/YOUR_DEPLOY_ID/exec"
+    private const val SCRIPT_URL = "https://nabo-server-xyc8.onrender.com/api/check"
 
-    // তোমার নিজের ফোনের Device ID এখানে বসালে তোমার ফোন কখনোই লক হবে না (Global OFF থাকলেও!)
+    // তোমার নিজের ফোনের Device ID এখানে বসালে তোমার ফোন কখনোই লক হবে না
     private val OWNER_DEVICE_IDS = setOf<String>(
         // "তোমার_DEVICE_ID"
     )
@@ -65,9 +64,6 @@ object NaboLicenseManager {
     }
 
     fun checkAccess(activity: Activity, force: Boolean = false) {
-        if (!SCRIPT_URL.startsWith("https://") || SCRIPT_URL.contains("YOUR_DEPLOY_ID")) {
-            return
-        }
         val devId = getDeviceId(activity)
         if (devId in OWNER_DEVICE_IDS) {
             dismissDialog()
@@ -149,8 +145,8 @@ object NaboLicenseManager {
             val conn = URL(currentUrl).openConnection() as HttpURLConnection
             conn.requestMethod = "GET"
             conn.instanceFollowRedirects = true
-            conn.connectTimeout = 10000
-            conn.readTimeout = 12000
+            conn.connectTimeout = 20000
+            conn.readTimeout = 45000
             val code = conn.responseCode
             if (code in 301..303 || code == 307 || code == 308) {
                 val loc = conn.getHeaderField("Location") ?: throw Exception("Redirect error")
