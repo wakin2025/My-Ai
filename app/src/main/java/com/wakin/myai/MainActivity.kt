@@ -155,7 +155,7 @@ class MainActivity : Activity() {
             "Interactive website, mini app, calculator, chart ba HTML diagram banate bolle create_artifact call koro. " +
             "Notun chhobi / logo / art banate bolle generate_image call koro (English-e detailed prompt dao). " +
             "PDF ba TXT file baniye save korte bolle create_file call koro. " +
-            "YouTube video ba Shorts banate bolle (script, voiceover audio, scene images, thumbnail, SEO shoho) OBOSHOI create_youtube_pack call koro. " +
+            "YouTube video ba Shorts banate bolle (script, voiceover audio, 2D cartoon or stick-figure MP4 video, SEO shoho) OBOSHOI create_youtube_pack call koro. " +
             "YouTube channel, video, ba YT Studio analytics analysis kore vul ber korte o view/subscriber baranor plan dite bolle OBOSHOI analyze_youtube_channel call koro. " +
             "User jodi Nabo-r nijer somosha, bug, health check, ba ki improve/add korle aro bhalo hobe jiggesh kore, tahole OBOSHOI diagnose_nabo call koro. " +
             "Google Calendar-e event add korte add_calendar_event, Gmail-e email likhte compose_email, " +
@@ -2200,6 +2200,30 @@ class MainActivity : Activity() {
             return
         }
 
+        val videoWords = listOf("video", "shorts", "short", "cartoon", "animation", "ভিডিও", "শর্টস", "কার্টুন", "অ্যানিমেশন")
+        val makeWords = listOf("banao", "baniye", "banie", "make", "create", "daw", "dao", "dew", "বানাও", "বানিয়ে", "বানিয়ে", "দাও")
+        if (videoWords.any { lower.contains(it) } && makeWords.any { lower.contains(it) }) {
+            val shouldSpeak = speakReply
+            input.setText("")
+            addMessage("user", text)
+            if (getKey().isEmpty()) {
+                askKey()
+                return
+            }
+            val fmt = if (lower.contains("long") || lower.contains("লং") || lower.contains("বড়")) "long" else "shorts"
+            val lang = when {
+                lower.contains("english") || lower.contains("ইংরেজি") -> "English"
+                lower.contains("hindi") || lower.contains("হিন্দি") -> "Hindi"
+                else -> "Bangla"
+            }
+            NaboTaskService.startYouTubePack(this, text, fmt, lang)
+            val msg = "ঠিক আছে জান, ব্যাকগ্রাউন্ডে তোমার '$text' 2D ভিডিও বানানো শুরু করেছি! কোণায় আর নোটিফিকেশনে পার্সেন্টেজ দেখতে পাবে।"
+            addMessage("ai", msg)
+            addMessage("note", "Background Task Started: $text")
+            if (shouldSpeak) speak(msg) else onSpeakFinished()
+            return
+        }
+
         val offline = OfflineCommandHelper.tryHandle(this, text)
         if (offline != null) {
             val shouldSpeak = speakReply
@@ -2307,7 +2331,7 @@ class MainActivity : Activity() {
         conn.doOutput = true
 
         val genConfig = JSONObject()
-            .put("temperature", if (thinkMode) 0.35 else 0.92)
+            .put("temperature", if (thinkMode) 0.35 else 0.65)
             .put("topP", 0.95)
             .put("maxOutputTokens", 4096)
 
@@ -2869,7 +2893,7 @@ class MainActivity : Activity() {
             .put(fn("create_artifact", "Create interactive HTML/CSS/JS live preview", JSONObject().put("title", JSONObject().put("type", "STRING")).put("html", JSONObject().put("type", "STRING")).put("reply", reply), listOf("title", "html", "reply")))
             .put(fn("generate_image", "Generate an image and save to gallery", JSONObject().put("prompt", JSONObject().put("type", "STRING")).put("reply", reply), listOf("prompt", "reply")))
             .put(fn("create_file", "Create PDF or TXT file", JSONObject().put("title", JSONObject().put("type", "STRING")).put("content", JSONObject().put("type", "STRING")).put("format", JSONObject().put("type", "STRING")).put("reply", reply), listOf("title", "content", "format", "reply")))
-            .put(fn("create_youtube_pack", "Generate complete YouTube video/Shorts production pack: viral script, SEO tags, ready WAV voiceover audio, thumbnail and scene images saved to phone", JSONObject().put("topic", JSONObject().put("type", "STRING").put("description", "Video topic")).put("format", JSONObject().put("type", "STRING").put("description", "shorts or long")).put("language", JSONObject().put("type", "STRING").put("description", "Bangla, English, or Hindi")).put("reply", reply), listOf("topic", "reply")))
+            .put(fn("create_youtube_pack", "Generate complete 2D cartoon or stick-figure animated MP4 video for YouTube/Shorts with script, voiceover WAV audio, captions, and SEO saved to phone", JSONObject().put("topic", JSONObject().put("type", "STRING").put("description", "Video topic including style like 2D cartoon or motivational")).put("format", JSONObject().put("type", "STRING").put("description", "shorts or long")).put("language", JSONObject().put("type", "STRING").put("description", "Bangla, English, or Hindi")).put("reply", reply), listOf("topic", "reply")))
             .put(fn("analyze_youtube_channel", "Audit a YouTube channel, video, or live YT Studio screen to find mistakes, fix low views/subscribers, and suggest the next 3 viral video topics", JSONObject().put("target", JSONObject().put("type", "STRING").put("description", "Channel name, @handle, video title, or empty to audit live YT Studio screen")).put("reply", reply), listOf("reply")))
             .put(fn("diagnose_nabo", "Inspect Nabo's own app health, permissions, services, and recent errors; explain what is broken, how to fix it, and suggest smart improvements", JSONObject().put("question", JSONObject().put("type", "STRING").put("description", "User's question about Nabo's issues or improvements")).put("reply", reply), listOf("reply")))
             .put(fn("add_calendar_event", "Add Google Calendar event", JSONObject().put("title", JSONObject().put("type", "STRING")).put("hour", hour).put("minute", minute).put("days_from_now", JSONObject().put("type", "INTEGER")).put("reply", reply), listOf("title", "reply")))
