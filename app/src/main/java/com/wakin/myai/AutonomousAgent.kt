@@ -82,13 +82,14 @@ object ApiKeyManager {
         if (keys.isEmpty()) return ""
         val now = System.currentTimeMillis()
         val fresh = keys.firstOrNull { k ->
-            cooldownUntil.entries.none { it.key.startsWith("$k|") && it.value > now }
+            val prefix = k + "::"
+            cooldownUntil.entries.none { it.key.startsWith(prefix) && it.value > now }
         }
         return fresh ?: keys.first()
     }
 
     fun markRateLimited(key: String, model: String) {
-        cooldownUntil["$key\vert{}$model"] = System.currentTimeMillis() + COOLDOWN_MS
+        cooldownUntil[key + "::" + model] = System.currentTimeMillis() + COOLDOWN_MS
     }
 
     fun getActivePairs(ctx: Context, think: Boolean = false): List<Pair<String, String>> {
@@ -102,7 +103,7 @@ object ApiKeyManager {
 
         for (m in models) {
             for (k in keys) {
-                val until = cooldownUntil["$k|$m"] ?: 0L
+                val until = cooldownUntil[k + "::" + m] ?: 0L
                 if (now >= until) {
                     ready.add(Pair(k, m))
                 } else {
@@ -358,7 +359,15 @@ object NaboAgent {
         stepHistory.add("Step $stepCount [$action]:$thought")
         if (stepHistory.size > 12) stepHistory.removeAt(0)
 
-        val sig = "$action\vert{}${obj.optInt("id", -1)}|${obj.optInt("x", -1)}\vert{}${obj.optInt("y", -1)}|${obj.optString("app", "")}\vert{}${obj.optString("text", "")}"
+        val sig = listOf(
+            action,
+            obj.optInt("id", -1).toString(),
+            obj.optInt("x", -1).toString(),
+            obj.optInt("y", -1).toString(),
+            obj.optString("app", ""),
+            obj.optString("text", "")
+        ).joinToString("::")
+
         if (action != "scroll_down" && action != "scroll_up" && action != "wait" && action != "back" && sig == lastActionSig) {
             sameActionStreak++
             if (sameActionStreak == 3) {
@@ -507,11 +516,14 @@ STRICT RULES:
    - On search results, IGNORE "Sponsored" / "Ad" items and click/tap the first matching actual video thumbnail/title! (If the search results are still loading, wait 1000ms. If no video is visible yet, scroll_down).
    - ONLY return "done" AFTER the actual requested video player screen is open and playing (and any skippable ad has been skipped).
 6. Return ONLY ONE compact JSON object (no markdown, no extra text):
-{"thought":"short reason","action":"open_app","app":"youtube|whatsapp|..."}
+{"thought":"short reason","action":"open_app","app":"youtube"}
 {"thought":"short reason","action":"click","id":5}
 {"thought":"short reason","action":"tap","x":540,"y":960}
 {"thought":"short reason","action":"type","id":3,"text":"exact text","submit":true}
-{"thought":"short reason","action":"scroll_down"|"scroll_up"|"back"|"home"}
+{"thought":"short reason","action":"scroll_down"}
+{"thought":"short reason","action":"scroll_up"}
+{"thought":"short reason","action":"back"}
+{"thought":"short reason","action":"home"}
 {"thought":"short reason","action":"wait","ms":1500}
 {"thought":"short reason","action":"done","message":"short reply in user's language"}
 """.trimIndent()
@@ -585,7 +597,7 @@ STRICT RULES:
                 else -> ""
             }
             if (part.isNotEmpty() && !sb.contains(part)) {
-                if (sb.isNotEmpty()) sb.append(" | ")
+                if (sb.isNotEmpty()) sb.append(" - ")
                 sb.append(part)
             }
             for (i in 0 until n.childCount) {
