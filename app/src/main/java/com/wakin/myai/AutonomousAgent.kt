@@ -88,7 +88,7 @@ object ApiKeyManager {
     }
 
     fun markRateLimited(key: String, model: String) {
-        cooldownUntil["$key|$model"] = System.currentTimeMillis() + COOLDOWN_MS
+        cooldownUntil["$key\vert{}$model"] = System.currentTimeMillis() + COOLDOWN_MS
     }
 
     fun getActivePairs(ctx: Context, think: Boolean = false): List<Pair<String, String>> {
@@ -100,7 +100,6 @@ object ApiKeyManager {
         val ready = ArrayList<Pair<String, String>>()
         val cooling = ArrayList<Pair<String, String>>()
 
-        // আগে working model-এর সাথে সব key ঘুরাবে, তারপর পরের model-এ যাবে
         for (m in models) {
             for (k in keys) {
                 val until = cooldownUntil["$k|$m"] ?: 0L
@@ -123,6 +122,7 @@ object NaboAgent {
     @Volatile var running = false
     @Volatile private var currentGoal = ""
     @Volatile private var stepCount = 0
+    @Volatile private var consecutiveApiErrors = 0
     @Volatile private var appCtx: Context? = null
     @Volatile private var lastApiError = ""
     @Volatile private var lastActionSig = ""
@@ -145,6 +145,7 @@ object NaboAgent {
         appCtx = ctx.applicationContext
         currentGoal = cleanGoal
         stepCount = 0
+        consecutiveApiErrors = 0
         lastApiError = ""
         lastActionSig = ""
         sameActionStreak = 0
@@ -192,36 +193,35 @@ object NaboAgent {
             stop("Max steps ($MAX_STEPS) reached")
             return
         }
-        stepCount++
 
         val root = service.rootInActiveWindow
         if (root == null) {
-            handler.postDelayed({ runNextStep() }, 550L)
+            handler.postDelayed({ runNextStep() }, 600L)
             return
         }
 
         val currentPkg = root.packageName?.toString() ?: "unknown"
         val elements = collectInteractiveElements(root)
 
+        // ১) ভিডিও অ্যাড বা পপ-আপ অ্যাড সাথে সাথেই স্কিপ/ক্লোজ করা
         val fastAd = findInstantAdSkip(elements)
         if (fastAd != null) {
+            stepCount++
             clickOrTap(service, fastAd.node, fastAd.bounds)
-            stepHistory.add("Step $stepCount [fast_skip_ad]: Skipped '${fastAd.label}'")
-            handler.postDelayed({ runNextStep() }, 500L)
+            stepHistory.add("Step $stepCount [auto_skip_ad]: Clicked '${fastAd.label}'")
+            if (stepHistory.size > 12) stepHistory.removeAt(0)
+            handler.postDelayed({ runNextStep() }, 700L)
             return
         }
-
-        val dm = service.resources.displayMetrics
-        val uiDump = buildUiDump(currentPkg, dm.widthPixels, dm.heightPixels, elements)
 
         if (ApiKeyManager.getKeys(ctx).isEmpty()) {
             stop("API Key nai")
             return
         }
 
-        val interactiveCount = elements.count { it.role == "button" || it.role == "input" }
-        val prevFailed = stepHistory.lastOrNull()?.startsWith("Note:") == true
-        val needsVision = (interactiveCount < 4) || prevFailed
+        stepCount++
+        val dm = service.resources.displayMetrics
+        val uiDump = buildUiDump(currentPkg, dm.widthPixels, dm.heightPixels, elements)
 
         val runBrain: (String?) -> Unit = { b64Image ->
             if (running) {
@@ -230,34 +230,43 @@ object NaboAgent {
                     handler.post {
                         if (!running) return@post
                         if (decision == null) {
+                            consecutiveApiErrors++
+                            stepCount = maxOf(0, stepCount - 1)
                             val err = lastApiError.ifEmpty { "AI response error" }
-                            logNote("Agent Step $stepCount Error: $err")
-                            if (stepCount >= 4) {
+                            logNote("Agent Retry ($consecutiveApiErrors/5):$err")
+                            if (consecutiveApiErrors >= 5) {
                                 stop("AI Error: $err")
                                 return@post
                             }
-                            handler.postDelayed({ runNextStep() }, 1000L)
+                            handler.postDelayed({ runNextStep() }, 1500L)
                             return@post
                         }
+                        consecutiveApiErrors = 0
                         executeDecision(ctx, service, elements, decision)
                     }
                 }
             }
         }
 
-        if (needsVision) {
-            captureCompactScreenshot(service, runBrain)
-        } else {
-            runBrain(null)
-        }
+        // ২) প্রতি স্টেপে স্ক্রিন দেখে (Screenshot + UI Tree) সিদ্ধান্ত নেবে যাতে কোনো ভুল না হয়
+        captureCompactScreenshot(service, runBrain)
     }
 
     private fun findInstantAdSkip(elements: List<UiElement>): UiElement? {
         for (e in elements) {
             if (e.role != "button") continue
             val low = e.label.trim().lowercase(Locale.ROOT)
-            if (low == "skip" || low == "skip ad" || low == "skip ads" ||
-                low.startsWith("skip ad") || low == "close ad" || low == "বিজ্ঞাপন এড়িয়ে যান"
+            if (low == "skip" ||
+                low == "skip ad" ||
+                low == "skip ads" ||
+                low == "skip video" ||
+                low.startsWith("skip ad") ||
+                low == "close ad" ||
+                low == "dismiss ad" ||
+                low == "no thanks" ||
+                low == "skip trial" ||
+                low == "বিজ্ঞাপন এড়িয়ে যান" ||
+                low == "বাদ দিন"
             ) {
                 return e
             }
@@ -277,7 +286,7 @@ object NaboAgent {
                 onDone(null)
             }
         }
-        handler.postDelayed(timeoutTask, 1000L)
+        handler.postDelayed(timeoutTask, 1800L)
 
         try {
             service.takeScreenshot(
@@ -295,13 +304,13 @@ object NaboAgent {
                                     val soft = hwBmp.copy(Bitmap.Config.ARGB_8888, false)
                                     hwBmp.recycle()
                                     if (soft != null) {
-                                        val targetW = 360
+                                        val targetW = 480
                                         val scale = targetW.toFloat() / soft.width.toFloat()
                                         val targetH = maxOf(1, (soft.height * scale).toInt())
                                         val scaled = Bitmap.createScaledBitmap(soft, targetW, targetH, true)
                                         soft.recycle()
                                         val baos = ByteArrayOutputStream()
-                                        scaled.compress(Bitmap.CompressFormat.JPEG, 50, baos)
+                                        scaled.compress(Bitmap.CompressFormat.JPEG, 60, baos)
                                         scaled.recycle()
                                         encoded = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
                                     }
@@ -348,15 +357,21 @@ object NaboAgent {
     ) {
         val thought = obj.optString("thought", "").trim()
         val action = obj.optString("action", "").trim().lowercase(Locale.ROOT)
-        stepHistory.add("Step $stepCount [$action]: $thought")
-        if (stepHistory.size > 10) stepHistory.removeAt(0)
+        stepHistory.add("Step $stepCount [$action]:$thought")
+        if (stepHistory.size > 12) stepHistory.removeAt(0)
 
-        // Stuck guard: একই অ্যাকশন পরপর ৪ বার রিপিট হলে অটো থামবে
-        val sig = "$action|${obj.optInt("id", -1)}|${obj.optString("app", "")}|${obj.optString("text", "")}"
-        if (action != "scroll_down" && action != "scroll_up" && action != "wait" && sig == lastActionSig) {
+        // Stuck recovery: একই অ্যাকশন ৩ বার রিপিট হলে বন্ধ না করে নিজেই Back চেপে নতুনভাবে চেষ্টা করবে
+        val sig = "$action\vert{}${obj.optInt("id", -1)}|${obj.optInt("x", -1)}\vert{}${obj.optInt("y", -1)}|${obj.optString("app", "")}\vert{}${obj.optString("text", "")}"
+        if (action != "scroll_down" && action != "scroll_up" && action != "wait" && action != "back" && sig == lastActionSig) {
             sameActionStreak++
-            if (sameActionStreak >= 4) {
-                stop("Same action repeated, stopped to save API")
+            if (sameActionStreak == 3) {
+                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                stepHistory.add("Note: Repeated same action 3 times, pressed BACK automatically. Try a different button or tap coordinates from screenshot.")
+                handler.postDelayed({ runNextStep() }, 900L)
+                return
+            }
+            if (sameActionStreak >= 6) {
+                stop("Stuck after multiple retries")
                 return
             }
         } else {
@@ -364,7 +379,7 @@ object NaboAgent {
             sameActionStreak = 0
         }
 
-        var nextDelay = 600L
+        var nextDelay = 750L
 
         when (action) {
             "done" -> {
@@ -381,7 +396,7 @@ object NaboAgent {
                         stepHistory.add("Note: App '$appName' not found")
                     }
                 }
-                nextDelay = 1150L
+                nextDelay = 1300L
             }
 
             "click" -> {
@@ -390,9 +405,9 @@ object NaboAgent {
                 if (target != null) {
                     clickOrTap(service, target.node, target.bounds)
                 } else {
-                    stepHistory.add("Note: Element #$id not found on screen")
+                    stepHistory.add("Note: Element #$id not found on screen. Use tap(x,y) from screenshot.")
                 }
-                nextDelay = 600L
+                nextDelay = 900L
             }
 
             "tap" -> {
@@ -401,8 +416,10 @@ object NaboAgent {
                 val y = obj.optDouble("y", -1.0).toFloat()
                 if (x in 0f..dm.widthPixels.toFloat() && y in 0f..dm.heightPixels.toFloat()) {
                     tap(service, x, y)
+                } else {
+                    stepHistory.add("Note: Invalid tap coordinates ($x,$y) for ${dm.widthPixels}x${dm.heightPixels}")
                 }
-                nextDelay = 600L
+                nextDelay = 900L
             }
 
             "type" -> {
@@ -417,40 +434,40 @@ object NaboAgent {
                     if (submit && Build.VERSION.SDK_INT >= 30) {
                         handler.postDelayed({
                             target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
-                        }, 180L)
+                        }, 220L)
                     }
                 } else {
                     stepHistory.add("Note: Input box #$id not found")
                 }
-                nextDelay = 650L
+                nextDelay = if (submit) 1300L else 700L
             }
 
             "scroll_down" -> {
                 swipe(service, 0.50f, 0.78f, 0.50f, 0.24f)
-                nextDelay = 500L
+                nextDelay = 700L
             }
 
             "scroll_up" -> {
                 swipe(service, 0.50f, 0.26f, 0.50f, 0.78f)
-                nextDelay = 500L
+                nextDelay = 700L
             }
 
             "back" -> {
                 service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-                nextDelay = 500L
+                nextDelay = 750L
             }
 
             "home" -> {
                 service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
-                nextDelay = 500L
+                nextDelay = 750L
             }
 
             "wait" -> {
-                nextDelay = obj.optLong("ms", 1000L).coerceIn(500L, 3000L)
+                nextDelay = obj.optLong("ms", 1500L).coerceIn(500L, 4000L)
             }
 
             else -> {
-                nextDelay = 600L
+                nextDelay = 700L
             }
         }
 
@@ -469,24 +486,37 @@ object NaboAgent {
     ): JSONObject? {
         val histText = if (history.isEmpty()) "None" else history.joinToString("\n")
         val prompt = """
-Fast autonomous Android agent. Complete USER GOAL in minimum steps.
-GOAL: "$goal" | STEP: $step/$MAX_STEPS
+You are Nabo, a smart autonomous Android agent. You can SEE the attached screenshot AND read the UI element list.
+Complete the USER GOAL completely without stopping early. You have up to $MAX_STEPS steps.
+
+GOAL: "$goal"
+STEP: $step/$MAX_STEPS
 HISTORY:
 $histText
-SCREEN:
+
+SCREEN UI ELEMENTS (coordinates are in screen pixels):
 $uiDump
-RULES:
-- Skip/Close any AD or popup immediately.
-- If wrong screen/stuck, use "back".
-- YouTube: open YouTube -> click Search -> type corrected song with submit=true -> click matching video (skip Sponsored) -> once playing, return "done".
-- Return ONLY ONE compact JSON (no markdown):
-{"thought":"short","action":"open_app","app":"youtube|whatsapp|..."}
-{"thought":"short","action":"click","id":5}
-{"thought":"short","action":"tap","x":540,"y":960}
-{"thought":"short","action":"type","id":3,"text":"exact text","submit":true}
-{"thought":"short","action":"scroll_down"|"scroll_up"|"back"|"home"}
-{"thought":"short","action":"wait","ms":1000}
-{"thought":"short","action":"done","message":"short reply in user's language"}
+
+STRICT RULES:
+1. ALWAYS inspect the screenshot carefully so you never click the wrong place. If a video, button, or X icon is visible in the screenshot but not clearly listed in UI elements, use {"action":"tap","x":...,"y":...} using the exact screen resolution shown in Pkg line.
+2. ADS & POPUPS: If ANY popup ad, banner, Play Store redirect, or interstitial ad appears, immediately close it (click/tap X, Close, Skip, Dismiss, No thanks) or press "back".
+3. VIDEO ADS: If a YouTube video ad is playing:
+   - If "Skip" / "Skip Ad" button is visible, click/tap it immediately.
+   - If an ad countdown (like "5", "4", "Skip in 3s") is visible, return {"action":"wait","ms":2000} and skip it on the next step.
+   - NEVER return "done" while an ad is still playing!
+4. WRONG SCREEN RECOVERY: If you accidentally opened the wrong app, wrong menu, Shorts instead of a normal video, or an ad page, press "back" immediately and continue completing the goal.
+5. YOUTUBE PLAYBACK:
+   - Open YouTube -> click Search -> type the song/video name with "submit":true.
+   - On search results, IGNORE "Sponsored" / "Ad" items and click/tap the first matching actual video thumbnail/title! (If the search results are still loading, wait 1000ms. If no video is visible yet, scroll_down).
+   - ONLY return "done" AFTER the actual requested video player screen is open and playing (and any skippable ad has been skipped).
+6. Return ONLY ONE compact JSON object (no markdown, no extra text):
+{"thought":"short reason","action":"open_app","app":"youtube|whatsapp|..."}
+{"thought":"short reason","action":"click","id":5}
+{"thought":"short reason","action":"tap","x":540,"y":960}
+{"thought":"short reason","action":"type","id":3,"text":"exact text","submit":true}
+{"thought":"short reason","action":"scroll_down"|"scroll_up"|"back"|"home"}
+{"thought":"short reason","action":"wait","ms":1500}
+{"thought":"short reason","action":"done","message":"short reply in user's language"}
 """.trimIndent()
 
         val pairs = ApiKeyManager.getActivePairs(ctx, think = false)
@@ -497,8 +527,8 @@ RULES:
                 conn.requestMethod = "POST"
                 conn.setRequestProperty("Content-Type", "application/json")
                 conn.setRequestProperty("x-goog-api-key", apiKey)
-                conn.connectTimeout = 8000
-                conn.readTimeout = 14000
+                conn.connectTimeout = 10000
+                conn.readTimeout = 18000
                 conn.doOutput = true
 
                 val parts = JSONArray().put(JSONObject().put("text", prompt))
@@ -546,34 +576,64 @@ RULES:
         return null
     }
 
+    private fun extractSubtreeLabel(node: AccessibilityNodeInfo, maxDepth: Int = 3): String {
+        val sb = StringBuilder()
+        fun collect(n: AccessibilityNodeInfo?, d: Int) {
+            if (n == null || d > maxDepth || sb.length >= 80) return
+            val t = (n.text?.toString() ?: "").trim()
+            val desc = (n.contentDescription?.toString() ?: "").trim()
+            val part = when {
+                t.isNotEmpty() -> t
+                desc.isNotEmpty() -> desc
+                else -> ""
+            }
+            if (part.isNotEmpty() && !sb.contains(part)) {
+                if (sb.isNotEmpty()) sb.append(" | ")
+                sb.append(part)
+            }
+            for (i in 0 until n.childCount) {
+                collect(n.getChild(i), d + 1)
+                if (sb.length >= 80) break
+            }
+        }
+        collect(node, 0)
+        return sb.toString().replace("\n", " ").take(80)
+    }
+
     private fun collectInteractiveElements(root: AccessibilityNodeInfo): List<UiElement> {
         val list = ArrayList<UiElement>()
         var nextId = 1
 
         fun walk(n: AccessibilityNodeInfo?, depth: Int) {
-            if (n == null || depth > 20 || list.size >= 40) return
+            if (n == null || depth > 35 || list.size >= 75) return
             if (n.isVisibleToUser) {
                 val r = Rect()
                 n.getBoundsInScreen(r)
                 if (r.width() > 15 && r.height() > 15) {
                     val txt = (n.text?.toString() ?: "").trim()
                     val desc = (n.contentDescription?.toString() ?: "").trim()
-                    val label = when {
+                    var label = when {
                         txt.isNotEmpty() && desc.isNotEmpty() && txt != desc -> "$txt ($desc)"
                         txt.isNotEmpty() -> txt
                         desc.isNotEmpty() -> desc
                         else -> ""
-                    }.replace("\n", " ").take(55)
+                    }.replace("\n", " ").take(75)
 
                     val isInput = n.isEditable
                     val isBtn = n.isClickable
-                    if (isInput || (isBtn && label.isNotEmpty()) || (!isBtn && label.length >= 3 && depth <= 10)) {
+
+                    // YouTube ভিডিও কার্ডের মতো ক্লিকেবল কন্টেইনারের ভেতর থেকে টাইটেল বের করা
+                    if (isBtn && label.isEmpty()) {
+                        label = extractSubtreeLabel(n, 3)
+                    }
+
+                    if (isInput || (isBtn && label.isNotEmpty()) || (!isBtn && label.length >= 3 && depth <= 28)) {
                         val role = when {
                             isInput -> "input"
                             isBtn -> "button"
                             else -> "text"
                         }
-                        if (isInput || isBtn || list.size < 32) {
+                        if (isInput || isBtn || list.size < 65) {
                             list.add(UiElement(nextId++, role, label.ifEmpty { "input_box" }, r, n))
                         }
                     }
@@ -581,7 +641,7 @@ RULES:
             }
             for (i in 0 until n.childCount) {
                 walk(n.getChild(i), depth + 1)
-                if (list.size >= 40) break
+                if (list.size >= 75) break
             }
         }
         walk(root, 0)
@@ -601,7 +661,7 @@ RULES:
         if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
         var cur = node.parent
         var up = 0
-        while (cur != null && up < 3) {
+        while (cur != null && up < 4) {
             if (cur.isClickable && cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
             cur = cur.parent
             up++
@@ -628,7 +688,7 @@ RULES:
         if (Build.VERSION.SDK_INT < 24) return
         val p = Path().apply { moveTo(x, y) }
         val g = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(p, 0L, 55L))
+            .addStroke(GestureDescription.StrokeDescription(p, 0L, 65L))
             .build()
         service.dispatchGesture(g, null, null)
     }
