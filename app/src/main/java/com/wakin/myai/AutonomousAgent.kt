@@ -210,7 +210,7 @@ object NaboAgent {
             clickOrTap(service, fastAd.node, fastAd.bounds)
             stepHistory.add("Step $stepCount [auto_skip_ad]: Clicked '${fastAd.label}'")
             if (stepHistory.size > 12) stepHistory.removeAt(0)
-            handler.postDelayed({ runNextStep() }, 700L)
+            handler.postDelayed({ runNextStep() }, 850L)
             return
         }
 
@@ -385,7 +385,7 @@ object NaboAgent {
             sameActionStreak = 0
         }
 
-        var nextDelay = 750L
+        var nextDelay = 800L
 
         when (action) {
             "done" -> {
@@ -402,7 +402,7 @@ object NaboAgent {
                         stepHistory.add("Note: App '$appName' not found")
                     }
                 }
-                nextDelay = 1300L
+                nextDelay = 1400L
             }
 
             "click" -> {
@@ -413,7 +413,7 @@ object NaboAgent {
                 } else {
                     stepHistory.add("Note: Element #$id not found on screen. Use tap(x,y) from screenshot.")
                 }
-                nextDelay = 900L
+                nextDelay = 1300L
             }
 
             "tap" -> {
@@ -425,7 +425,7 @@ object NaboAgent {
                 } else {
                     stepHistory.add("Note: Invalid tap coordinates ($x,$y) for ${dm.widthPixels}x${dm.heightPixels}")
                 }
-                nextDelay = 900L
+                nextDelay = 1300L
             }
 
             "type" -> {
@@ -445,27 +445,27 @@ object NaboAgent {
                 } else {
                     stepHistory.add("Note: Input box #$id not found")
                 }
-                nextDelay = if (submit) 1300L else 700L
+                nextDelay = if (submit) 1500L else 700L
             }
 
             "scroll_down" -> {
                 swipe(service, 0.50f, 0.78f, 0.50f, 0.24f)
-                nextDelay = 700L
+                nextDelay = 750L
             }
 
             "scroll_up" -> {
                 swipe(service, 0.50f, 0.26f, 0.50f, 0.78f)
-                nextDelay = 700L
+                nextDelay = 750L
             }
 
             "back" -> {
                 service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-                nextDelay = 750L
+                nextDelay = 800L
             }
 
             "home" -> {
                 service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
-                nextDelay = 750L
+                nextDelay = 800L
             }
 
             "wait" -> {
@@ -473,7 +473,7 @@ object NaboAgent {
             }
 
             else -> {
-                nextDelay = 700L
+                nextDelay = 750L
             }
         }
 
@@ -493,7 +493,7 @@ object NaboAgent {
         val histText = if (history.isEmpty()) "None" else history.joinToString(NL)
         val prompt = """
 You are Nabo, a smart autonomous Android agent. You can SEE the attached screenshot AND read the UI element list.
-Complete the USER GOAL completely without stopping early. You have up to $MAX_STEPS steps.
+Complete the USER GOAL, and STOP IMMEDIATELY as soon as the goal is achieved.
 
 GOAL: "$goal"
 STEP: $step/$MAX_STEPS
@@ -503,7 +503,12 @@ $histText
 SCREEN UI ELEMENTS (coordinates are in screen pixels):
 $uiDump
 
-STRICT RULES:
+CRITICAL FIRST CHECK (DO THIS BEFORE ANY ACTION):
+- Look at the screenshot and UI elements: Is the USER GOAL ALREADY COMPLETED right now?
+- YOUTUBE / VIDEO GOAL: If the YouTube video player is open at the top of the screen (showing the playing video, title, Like, Share, Subscribe, or Comments below it) AND there is NO ad playing (no "Sponsored", "Ad", "Skip", or ad countdown), then the video is ALREADY PLAYING! DO NOT click any suggested video below it, DO NOT click like/subscribe/play/pause, DO NOT tap anywhere else. IMMEDIATELY return "done"!
+- GENERAL GOAL: If the requested app is open, message is sent, call is placed, or requested action is already completed on screen, IMMEDIATELY return "done"!
+
+OTHER RULES:
 1. ALWAYS inspect the screenshot carefully so you never click the wrong place. If a video, button, or X icon is visible in the screenshot but not clearly listed in UI elements, use {"action":"tap","x":...,"y":...} using the exact screen resolution shown in Pkg line.
 2. ADS & POPUPS: If ANY popup ad, banner, Play Store redirect, or interstitial ad appears, immediately close it (click/tap X, Close, Skip, Dismiss, No thanks) or press "back".
 3. VIDEO ADS: If a YouTube video ad is playing:
@@ -513,8 +518,8 @@ STRICT RULES:
 4. WRONG SCREEN RECOVERY: If you accidentally opened the wrong app, wrong menu, Shorts instead of a normal video, or an ad page, press "back" immediately and continue completing the goal.
 5. YOUTUBE PLAYBACK:
    - Open YouTube -> click Search -> type the song/video name with "submit":true.
-   - On search results, IGNORE "Sponsored" / "Ad" items and click/tap the first matching actual video thumbnail/title! (If the search results are still loading, wait 1000ms. If no video is visible yet, scroll_down).
-   - ONLY return "done" AFTER the actual requested video player screen is open and playing (and any skippable ad has been skipped).
+   - On search results, IGNORE "Sponsored" / "Ad" items and click/tap the first matching actual video thumbnail/title.
+   - Once the video player opens and no ad is playing, IMMEDIATELY return "done".
 6. Return ONLY ONE compact JSON object (no markdown, no extra text):
 {"thought":"short reason","action":"open_app","app":"youtube"}
 {"thought":"short reason","action":"click","id":5}
