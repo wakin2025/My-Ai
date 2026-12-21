@@ -361,7 +361,7 @@ object NaboAgent {
         if (stepHistory.size > 12) stepHistory.removeAt(0)
 
         // Stuck recovery: একই অ্যাকশন ৩ বার রিপিট হলে বন্ধ না করে নিজেই Back চেপে নতুনভাবে চেষ্টা করবে
-        val sig = "$action\vert{}${obj.optInt("id", -1)}|${obj.optInt("x", -1)}\vert{}${obj.optInt("y", -1)}|${obj.optString("app", "")}\vert{}${obj.optString("text", "")}"
+        val sig = "$action\nert{}${obj.optInt("id", -1)}|${obj.optInt("x", -1)}\nert{}${obj.optInt("y", -1)}|${obj.optString("app", "")}\nert{}${obj.optString("text", "")}"
         if (action != "scroll_down" && action != "scroll_up" && action != "wait" && action != "back" && sig == lastActionSig) {
             sameActionStreak++
             if (sameActionStreak == 3) {
