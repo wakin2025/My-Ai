@@ -27,7 +27,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 
-// এক জায়গা থেকে সব ফাইল মডেল নেবে এবং যেটা কাজ করবে সেটা মনে রাখবে
+private val NL = 10.toChar().toString()
+
 object ModelManager {
     private const val PREFS = "myai"
     private const val KEY_FAST = "working_fast_model"
@@ -62,7 +63,6 @@ object ModelManager {
     }
 }
 
-// Multi-API Key Rotation + 60s Rate-Limit Cooldown Manager
 object ApiKeyManager {
     private const val PREFS = "myai"
     private const val KEY_PREF = "key"
@@ -71,7 +71,7 @@ object ApiKeyManager {
 
     fun getKeys(ctx: Context): List<String> {
         val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_PREF, "") ?: ""
-        return raw.split(",", "\n", ";")
+        return raw.split(",", NL, ";")
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .distinct()
@@ -203,7 +203,6 @@ object NaboAgent {
         val currentPkg = root.packageName?.toString() ?: "unknown"
         val elements = collectInteractiveElements(root)
 
-        // ১) ভিডিও অ্যাড বা পপ-আপ অ্যাড সাথে সাথেই স্কিপ/ক্লোজ করা
         val fastAd = findInstantAdSkip(elements)
         if (fastAd != null) {
             stepCount++
@@ -248,7 +247,6 @@ object NaboAgent {
             }
         }
 
-        // ২) প্রতি স্টেপে স্ক্রিন দেখে (Screenshot + UI Tree) সিদ্ধান্ত নেবে যাতে কোনো ভুল না হয়
         captureCompactScreenshot(service, runBrain)
     }
 
@@ -360,8 +358,7 @@ object NaboAgent {
         stepHistory.add("Step $stepCount [$action]:$thought")
         if (stepHistory.size > 12) stepHistory.removeAt(0)
 
-        // Stuck recovery: একই অ্যাকশন ৩ বার রিপিট হলে বন্ধ না করে নিজেই Back চেপে নতুনভাবে চেষ্টা করবে
-        val sig = "$action\nert{}${obj.optInt("id", -1)}|${obj.optInt("x", -1)}\nert{}${obj.optInt("y", -1)}|${obj.optString("app", "")}\nert{}${obj.optString("text", "")}"
+        val sig = "$action\vert{}${obj.optInt("id", -1)}|${obj.optInt("x", -1)}\vert{}${obj.optInt("y", -1)}|${obj.optString("app", "")}\vert{}${obj.optString("text", "")}"
         if (action != "scroll_down" && action != "scroll_up" && action != "wait" && action != "back" && sig == lastActionSig) {
             sameActionStreak++
             if (sameActionStreak == 3) {
@@ -484,7 +481,7 @@ object NaboAgent {
         history: List<String>,
         screenshotB64: String?
     ): JSONObject? {
-        val histText = if (history.isEmpty()) "None" else history.joinToString("\n")
+        val histText = if (history.isEmpty()) "None" else history.joinToString(NL)
         val prompt = """
 You are Nabo, a smart autonomous Android agent. You can SEE the attached screenshot AND read the UI element list.
 Complete the USER GOAL completely without stopping early. You have up to $MAX_STEPS steps.
@@ -597,7 +594,7 @@ STRICT RULES:
             }
         }
         collect(node, 0)
-        return sb.toString().replace("\n", " ").take(80)
+        return sb.toString().replace(NL, " ").take(80)
     }
 
     private fun collectInteractiveElements(root: AccessibilityNodeInfo): List<UiElement> {
@@ -617,12 +614,11 @@ STRICT RULES:
                         txt.isNotEmpty() -> txt
                         desc.isNotEmpty() -> desc
                         else -> ""
-                    }.replace("\n", " ").take(75)
+                    }.replace(NL, " ").take(75)
 
                     val isInput = n.isEditable
                     val isBtn = n.isClickable
 
-                    // YouTube ভিডিও কার্ডের মতো ক্লিকেবল কন্টেইনারের ভেতর থেকে টাইটেল বের করা
                     if (isBtn && label.isEmpty()) {
                         label = extractSubtreeLabel(n, 3)
                     }
@@ -650,9 +646,9 @@ STRICT RULES:
 
     private fun buildUiDump(pkg: String, screenW: Int, screenH: Int, elements: List<UiElement>): String {
         val sb = StringBuilder()
-        sb.append("Pkg:").append(pkg).append(" ${screenW}x${screenH}\n")
+        sb.append("Pkg:").append(pkg).append(" ${screenW}x${screenH}").appendLine()
         for (e in elements) {
-            sb.append("[${e.id}](${e.role})\"${e.label}\"@${e.bounds.centerX()},${e.bounds.centerY()}\n")
+            sb.append("[${e.id}](${e.role}) '${e.label}' @${e.bounds.centerX()},${e.bounds.centerY()}").appendLine()
         }
         return sb.toString()
     }
