@@ -143,6 +143,7 @@ object NaboAgent {
     fun start(ctx: Context, goal: String, initialDelayMs: Long = 750L) {
         val cleanGoal = goal.trim()
         if (cleanGoal.isEmpty()) return
+        AutoTask.clear()
         appCtx = ctx.applicationContext
         currentGoal = cleanGoal
         stepCount = 0
