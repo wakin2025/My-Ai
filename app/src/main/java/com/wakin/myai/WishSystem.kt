@@ -746,7 +746,6 @@ class WishActivity : Activity() {
             return
         }
 
-        // AI নিজে স্ক্রিন দেখে নাম্বার খুঁজে PIN টাইপ করে ফোন আনলক করবে
         if (!savedPin.isNullOrEmpty()) {
             handler.postDelayed({
                 if (!unlocked) {
@@ -810,7 +809,6 @@ class WishActivity : Activity() {
             return
         }
 
-        // সব অ্যাপের জন্য (WhatsApp Group, Instagram, Messenger, Telegram ইত্যাদি) সরাসরি NaboAgent কাজ করবে
         val agentGoal = "Open $platform.$appLockHint Then search for the chat, user, or group named '$name', click to open '$name', type the exact message '$message' into the message input box, and click the Send button. Once the message is sent, return done."
         Wishes.setLog(this, "${Wishes.now()} $name ($platform): AI Agent message pathachhe")
         NaboAgent.start(this, agentGoal, 900L)
@@ -871,10 +869,12 @@ class WaSendService : AccessibilityService() {
 
         if (ScreenActionHelper.tryHandle(this, rootNow, handler)) return
 
-        val activeTarget = if (AutoTask.isActive()) AutoTask.targetPkg else ""
-        if (VancedHelper.tryDismissAd(this, rootNow, activeTarget)) {
-            if (AutoTask.isActive()) schedulePlayRetry(700L)
-            return
+        if (!NaboAgent.running) {
+            val activeTarget = if (AutoTask.isActive()) AutoTask.targetPkg else ""
+            if (VancedHelper.tryDismissAd(this, rootNow, activeTarget)) {
+                if (AutoTask.isActive()) schedulePlayRetry(700L)
+                return
+            }
         }
         if (UninstallLock.isLocked(this)) {
             checkUninstallBlock()
@@ -882,7 +882,7 @@ class WaSendService : AccessibilityService() {
         if (PinTyper.isArmed() && !PinTyper.typing) {
             tryTypePin()
         }
-        if (AutoTask.isActive()) {
+        if (!NaboAgent.running && AutoTask.isActive()) {
             handleAutoTask()
         }
         if (SocialMsgTask.isActive()) {
@@ -1401,7 +1401,7 @@ class WaSendService : AccessibilityService() {
             for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
         }
         walk(root, 0)
-        return (root.packageName?.toString() ?: "?") + ": " + out.joinToString("|")
+        return (root.packageName?.toString() ?: "?") + ": " + out.joinToString(" - ")
     }
 
     private fun findSend(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
