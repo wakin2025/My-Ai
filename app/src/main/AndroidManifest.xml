@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
@@ -11,6 +12,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
@@ -39,7 +41,6 @@
             </intent-filter>
         </activity>
 
-        <!-- Alarm bajar shomoy STOP button-er screen (agey manifest-e chhilo na) -->
         <activity
             android:name=".AlarmActivity"
             android:exported="false"
@@ -61,7 +62,6 @@
             android:name=".AlarmReceiver"
             android:exported="false" />
 
-        <!-- Phone restart-er por alarm ar wish abar boshay -->
         <receiver
             android:name=".BootReceiver"
             android:exported="true">
@@ -78,7 +78,6 @@
             </intent-filter>
         </receiver>
 
-        <!-- Phone restart-er por Nabo wake-word abar chalu kore -->
         <receiver
             android:name=".WakeBootReceiver"
             android:exported="true">
@@ -87,7 +86,6 @@
             </intent-filter>
         </receiver>
 
-        <!-- Nabo kombo hoye gele 3 minute por por abar chalu kore dey -->
         <receiver
             android:name=".WakeWatchdogReceiver"
             android:exported="false" />
@@ -106,7 +104,6 @@
             android:name=".FloatingBubbleService"
             android:exported="false" />
 
-        <!-- Notification porar jonno (agey manifest-e chhilo na) -->
         <service
             android:name=".NotifReaderService"
             android:exported="true"
@@ -127,10 +124,12 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/wa_send_service" />
         </service>
+
         <service
             android:name=".NaboLiveVoiceService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+
         <service
             android:name=".NaboTaskService"
             android:exported="false"
