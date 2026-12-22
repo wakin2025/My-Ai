@@ -261,6 +261,7 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         inForeground = true
+        NaboLicenseManager.checkAccess(this)
         if (!busy) {
             restoreHistory()
             applyTheme()
@@ -1635,6 +1636,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        NaboLicenseManager.dismissDialog()
         continuousMode = false
         stopListeningOnly()
         stopSpeaking()
