@@ -414,7 +414,7 @@ object NaboAgent {
                 } else {
                     stepHistory.add("Note: Element #$id not found on screen. Use tap(x,y) from screenshot.")
                 }
-                nextDelay = 1300L
+                nextDelay = 1500L
             }
 
             "tap" -> {
@@ -426,7 +426,7 @@ object NaboAgent {
                 } else {
                     stepHistory.add("Note: Invalid tap coordinates ($x,$y) for ${dm.widthPixels}x${dm.heightPixels}")
                 }
-                nextDelay = 1300L
+                nextDelay = 1500L
             }
 
             "type" -> {
@@ -494,7 +494,7 @@ object NaboAgent {
         val histText = if (history.isEmpty()) "None" else history.joinToString(NL)
         val prompt = """
 You are Nabo, a smart autonomous Android agent. You can SEE the attached screenshot AND read the UI element list.
-Complete the USER GOAL, and STOP IMMEDIATELY as soon as the goal is achieved.
+Complete the USER GOAL intelligently, and STOP IMMEDIATELY as soon as the goal is achieved.
 
 GOAL: "$goal"
 STEP: $step/$MAX_STEPS
@@ -504,24 +504,29 @@ $histText
 SCREEN UI ELEMENTS (coordinates are in screen pixels):
 $uiDump
 
+SMART SONG, LYRICS & TYPO UNDERSTANDING:
+- The user may give song LYRICS instead of the title (e.g., "I see forever in your eyes" = "Dandelions" by Ruth B.), OR may have spelling/mic errors in Bangla, Banglish, Hindi, Hinglish, or English.
+- ALWAYS use your own music knowledge to identify the REAL song title and artist first!
+- Match search results against the REAL song title/artist—do NOT reject the right song just because its YouTube title doesn't contain the exact lyrics or misspelled words from the goal!
+
 CRITICAL FIRST CHECK (DO THIS BEFORE ANY ACTION):
 - Look at the screenshot and UI elements: Is the USER GOAL ALREADY COMPLETED right now?
-- YOUTUBE / VIDEO GOAL: If the YouTube video player is open at the top of the screen (showing the playing video, title, Like, Share, Subscribe, or Comments below it) AND there is NO ad playing (no "Sponsored", "Ad", "Skip", or ad countdown), then the video is ALREADY PLAYING! DO NOT click any suggested video below it, DO NOT click like/subscribe/play/pause, DO NOT tap anywhere else. IMMEDIATELY return "done"!
+- YOUTUBE / VIDEO GOAL:
+  - If the normal YouTube video player is open at the top of the screen (showing the video, title, Like, Share, Subscribe, or Comments below it) AND it matches the REAL intended song/video AND there is NO ad playing (no "Sponsored", "Ad", "Skip", or ad countdown), then the video is ALREADY PLAYING! DO NOT press back, DO NOT click any suggested video, DO NOT tap anywhere else. IMMEDIATELY return "done"!
+  - If the video player just opened and is still loading/buffering (black screen or spinner), return {"action":"wait","ms":1500} — NEVER press "back" while it is loading!
 - GENERAL GOAL: If the requested app is open, message is sent, call is placed, or requested action is already completed on screen, IMMEDIATELY return "done"!
 
 OTHER RULES:
-1. ALWAYS inspect the screenshot carefully so you never click the wrong place. If a video, button, or X icon is visible in the screenshot but not clearly listed in UI elements, use {"action":"tap","x":...,"y":...} using the exact screen resolution shown in Pkg line.
-2. ADS & POPUPS: If ANY popup ad, banner, Play Store redirect, or interstitial ad appears, immediately close it (click/tap X, Close, Skip, Dismiss, No thanks) or press "back".
+1. NO SHORTS FOR SONGS: Unless the user explicitly asked for Shorts/Reels, NEVER click YouTube Shorts! Always pick a normal full song video (Official Video, Audio, or Lyrics video). If you accidentally opened Shorts, press "back" immediately.
+2. ADS & POPUPS: If ANY popup ad or banner appears, close it (X, Close, Skip, Dismiss, No thanks) or press "back".
 3. VIDEO ADS: If a YouTube video ad is playing:
    - If "Skip" / "Skip Ad" button is visible, click/tap it immediately.
-   - If an ad countdown (like "5", "4", "Skip in 3s") is visible, return {"action":"wait","ms":2000} and skip it on the next step.
-   - NEVER return "done" while an ad is still playing!
-4. WRONG SCREEN RECOVERY: If you accidentally opened the wrong app, wrong menu, Shorts instead of a normal video, or an ad page, press "back" immediately and continue completing the goal.
-5. YOUTUBE PLAYBACK:
-   - Open YouTube -> click Search -> type the song/video name with "submit":true.
-   - On search results, IGNORE "Sponsored" / "Ad" items and click/tap the first matching actual video thumbnail/title.
-   - Once the video player opens and no ad is playing, IMMEDIATELY return "done".
-6. Return ONLY ONE compact JSON object (no markdown, no extra text):
+   - If an ad countdown (like "5", "4", "Skip in 3s") is visible, return {"action":"wait","ms":2000}.
+   - NEVER return "done" while an ad is still playing.
+4. YOUTUBE PLAYBACK:
+   - On search results, IGNORE "Sponsored" / "Ad" items and IGNORE "Shorts". Click/tap the best matching full song video thumbnail/title for the REAL identified song.
+   - If the current search results do not show the right song (because the query was garbled/wrong), click the search bar and type the REAL corrected song title with "submit":true.
+5. Return ONLY ONE compact JSON object (no markdown, no extra text):
 {"thought":"short reason","action":"open_app","app":"youtube"}
 {"thought":"short reason","action":"click","id":5}
 {"thought":"short reason","action":"tap","x":540,"y":960}
