@@ -2579,16 +2579,21 @@ class MainActivity : Activity() {
                 }
             }
             "play_song" -> {
-                val appName = a.optString("app_name", "")
-                val alt = a.optString("app_name_alt", "")
+                val appName = a.optString("app_name", "").trim()
+                val alt = a.optString("app_name_alt", "").trim()
                 val song = a.optString("song", "").trim()
                 if (song.isEmpty()) Pair("কোন গান চালাতে হবে বুঝতে পারিনি।", "")
                 else {
                     val note = AppHelper.playSong(this, listOf(appName, alt), song)
+                    val targetApp = appName.ifBlank { alt }.ifBlank { "YouTube" }
                     wakeMode = false; continuousMode = false
                     if (isAccessibilityOn()) {
                         runOnUiThread {
-                            NaboAgent.start(this, "Click and play the matching video for '$song' on the current screen, and skip any ads", 1100L)
+                            NaboAgent.start(
+                                this,
+                                "Stay inside $targetApp (DO NOT switch to any other app). Search if needed, click and play the full song '$song' (ignore Shorts and Ads), and skip any ads.",
+                                1200L
+                            )
                         }
                     }
                     Pair("", note)
