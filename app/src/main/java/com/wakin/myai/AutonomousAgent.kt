@@ -128,6 +128,7 @@ object NaboAgent {
     @Volatile private var lastApiError = ""
     @Volatile private var lastActionSig = ""
     @Volatile private var sameActionStreak = 0
+    @Volatile private var lockWaitCount = 0
 
     private const val MAX_STEPS = 50
     private val stepHistory = ArrayList<String>()
@@ -151,6 +152,7 @@ object NaboAgent {
         lastApiError = ""
         lastActionSig = ""
         sameActionStreak = 0
+        lockWaitCount = 0
         stepHistory.clear()
         running = true
         handler.removeCallbacksAndMessages(null)
@@ -195,6 +197,26 @@ object NaboAgent {
             stop("Max steps ($MAX_STEPS) reached")
             return
         }
+
+        val isUnlockTask = currentGoal.contains("lock screen", true) || currentGoal.contains("PIN", true)
+        if (!isUnlockTask) {
+            if (PinTyper.typing || (PinTyper.isArmed() && service.isLockScreenVisible())) {
+                lockWaitCount++
+                if (lockWaitCount <= 22) {
+                    handler.postDelayed({ runNextStep() }, 850L)
+                    return
+                }
+            } else if (service.isLockScreenVisible() && PinStore.hasApp(ctx) && lockWaitCount < 15) {
+                lockWaitCount++
+                if (!PinTyper.isArmed() && PinTyper.attempts < 3) {
+                    PinTyper.armApp()
+                    service.kickPinRetry()
+                }
+                handler.postDelayed({ runNextStep() }, 850L)
+                return
+            }
+        }
+        lockWaitCount = 0
 
         val root = service.rootInActiveWindow
         if (root == null) {
@@ -403,7 +425,7 @@ object NaboAgent {
                         stepHistory.add("Note: App '$appName' not found")
                     }
                 }
-                nextDelay = 1400L
+                nextDelay = 1500L
             }
 
             "click" -> {
@@ -504,6 +526,10 @@ $histText
 SCREEN UI ELEMENTS (coordinates are in screen pixels):
 $uiDump
 
+STAY IN THE REQUESTED APP (VERY IMPORTANT):
+- If the goal specifies an app (like YouTube Vanced, ReVanced, PLAYit, Spotify, etc.), STAY inside that app! NEVER leave it to open official "youtube" or another app!
+- If the screenshot looks completely black/blank because of an App Lock or loading screen, return {"action":"wait","ms":1500} — DO NOT open another app!
+
 SMART SONG, LYRICS & TYPO UNDERSTANDING:
 - The user may give song LYRICS instead of the title (e.g., "I see forever in your eyes" = "Dandelions" by Ruth B.), OR may have spelling/mic errors in Bangla, Banglish, Hindi, Hinglish, or English.
 - ALWAYS use your own music knowledge to identify the REAL song title and artist first!
@@ -511,23 +537,23 @@ SMART SONG, LYRICS & TYPO UNDERSTANDING:
 
 CRITICAL FIRST CHECK (DO THIS BEFORE ANY ACTION):
 - Look at the screenshot and UI elements: Is the USER GOAL ALREADY COMPLETED right now?
-- YOUTUBE / VIDEO GOAL:
-  - If the normal YouTube video player is open at the top of the screen (showing the video, title, Like, Share, Subscribe, or Comments below it) AND it matches the REAL intended song/video AND there is NO ad playing (no "Sponsored", "Ad", "Skip", or ad countdown), then the video is ALREADY PLAYING! DO NOT press back, DO NOT click any suggested video, DO NOT tap anywhere else. IMMEDIATELY return "done"!
+- VIDEO / SONG GOAL:
+  - If the normal video player is open at the top of the screen (showing the video, title, Like, Share, Subscribe, or Comments below it) AND it matches the REAL intended song/video AND there is NO ad playing (no "Sponsored", "Ad", "Skip", or ad countdown), then the video is ALREADY PLAYING! DO NOT press back, DO NOT click any suggested video, DO NOT tap anywhere else. IMMEDIATELY return "done"!
   - If the video player just opened and is still loading/buffering (black screen or spinner), return {"action":"wait","ms":1500} — NEVER press "back" while it is loading!
 - GENERAL GOAL: If the requested app is open, message is sent, call is placed, or requested action is already completed on screen, IMMEDIATELY return "done"!
 
 OTHER RULES:
 1. NO SHORTS FOR SONGS: Unless the user explicitly asked for Shorts/Reels, NEVER click YouTube Shorts! Always pick a normal full song video (Official Video, Audio, or Lyrics video). If you accidentally opened Shorts, press "back" immediately.
 2. ADS & POPUPS: If ANY popup ad or banner appears, close it (X, Close, Skip, Dismiss, No thanks) or press "back".
-3. VIDEO ADS: If a YouTube video ad is playing:
+3. VIDEO ADS: If a video ad is playing:
    - If "Skip" / "Skip Ad" button is visible, click/tap it immediately.
    - If an ad countdown (like "5", "4", "Skip in 3s") is visible, return {"action":"wait","ms":2000}.
    - NEVER return "done" while an ad is still playing.
-4. YOUTUBE PLAYBACK:
-   - On search results, IGNORE "Sponsored" / "Ad" items and IGNORE "Shorts". Click/tap the best matching full song video thumbnail/title for the REAL identified song.
-   - If the current search results do not show the right song (because the query was garbled/wrong), click the search bar and type the REAL corrected song title with "submit":true.
+4. VIDEO PLAYBACK IN CURRENT APP:
+   - If you are on the home screen of the target app (e.g., YouTube Vanced), click its Search icon, type the REAL corrected song title with "submit":true, then pick the best matching full song video (ignoring "Sponsored"/"Ad" and "Shorts").
+   - Once the video player opens and no ad is playing, IMMEDIATELY return "done".
 5. Return ONLY ONE compact JSON object (no markdown, no extra text):
-{"thought":"short reason","action":"open_app","app":"youtube"}
+{"thought":"short reason","action":"open_app","app":"youtube vanced"}
 {"thought":"short reason","action":"click","id":5}
 {"thought":"short reason","action":"tap","x":540,"y":960}
 {"thought":"short reason","action":"type","id":3,"text":"exact text","submit":true}
