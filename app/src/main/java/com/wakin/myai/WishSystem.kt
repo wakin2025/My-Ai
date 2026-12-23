@@ -158,8 +158,11 @@ object AppHelper {
         "গুগল" to "google"
     )
 
-    private fun armAppLockIfNeeded(ctx: Context) {
-        if (PinStore.hasApp(ctx)) PinTyper.armApp()
+    private fun armAppLockIfNeeded(ctx: Context, targetPkg: String = "") {
+        if (PinStore.hasApp(ctx)) {
+            PinTyper.armApp(targetPkg)
+            WaSendService.instance?.kickPinRetry()
+        }
     }
 
     fun findApp(ctx: Context, rawNames: List<String>): AppInfo? {
@@ -209,7 +212,7 @@ object AppHelper {
         val app = findApp(ctx, names) ?: return null
         val i = ctx.packageManager.getLaunchIntentForPackage(app.pkg) ?: return null
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        armAppLockIfNeeded(ctx)
+        armAppLockIfNeeded(ctx, app.pkg)
         ctx.startActivity(i)
         return app
     }
@@ -231,11 +234,11 @@ object AppHelper {
     fun searchInApp(ctx: Context, appNames: List<String>, query: String): String {
         val q = query.trim()
         val combined = appNames.joinToString(" ").lowercase(Locale.ROOT)
-        armAppLockIfNeeded(ctx)
 
         if (combined.isBlank() || combined.contains("google") || combined.contains("chrome") ||
             combined.contains("গুগল") || combined.contains("ক্রোম")
         ) {
+            armAppLockIfNeeded(ctx, "com.android.chrome")
             val i = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(q)))
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             ctx.startActivity(i)
@@ -243,6 +246,7 @@ object AppHelper {
         }
 
         if (combined.contains("play store") || combined.contains("playstore") || combined.contains("প্লে স্টোর")) {
+            armAppLockIfNeeded(ctx, "com.android.vending")
             val i = Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=" + Uri.encode(q)))
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             try {
@@ -252,6 +256,7 @@ object AppHelper {
         }
 
         if (combined.contains("map") || combined.contains("ম্যাপ")) {
+            armAppLockIfNeeded(ctx, "com.google.android.apps.maps")
             val i = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(q)))
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             try {
@@ -261,6 +266,7 @@ object AppHelper {
         }
 
         val app = findApp(ctx, appNames) ?: return ""
+        armAppLockIfNeeded(ctx, app.pkg)
         if (app.pkg == "com.google.android.youtube" && launchOfficialYouTubeSearch(ctx, q)) {
             return "${app.label}-e search: $q"
         }
@@ -274,7 +280,6 @@ object AppHelper {
 
     fun playSong(ctx: Context, appNames: List<String>, song: String): String {
         val q = song.trim()
-        armAppLockIfNeeded(ctx)
 
         val app = if (appNames.any { it.isNotBlank() }) {
             findApp(ctx, appNames)
@@ -283,6 +288,7 @@ object AppHelper {
         }
 
         if (app == null || app.pkg == "com.google.android.youtube") {
+            armAppLockIfNeeded(ctx, "com.google.android.youtube")
             AutoTask.armPlayResult("com.google.android.youtube", q)
             return if (launchOfficialYouTubeSearch(ctx, q)) {
                 "YouTube play: $q"
@@ -291,6 +297,7 @@ object AppHelper {
 
         val launch = ctx.packageManager.getLaunchIntentForPackage(app.pkg) ?: return ""
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        armAppLockIfNeeded(ctx, app.pkg)
         AutoTask.armSearchAndPlay(app.pkg, q)
         ctx.startActivity(launch)
         return "${app.label} play: $q"
@@ -372,6 +379,7 @@ object PinTyper {
     @Volatile var armedUntil = 0L
     @Volatile var typing = false
     @Volatile var mode = "screen"
+    @Volatile var targetPkg = ""
     @Volatile var seen = ""
     @Volatile var lastUsePassClick = 0L
     @Volatile var waitBoxUntil = 0L
@@ -379,6 +387,7 @@ object PinTyper {
 
     fun armScreen() {
         mode = "screen"
+        targetPkg = ""
         armedUntil = System.currentTimeMillis() + 40_000L
         typing = false
         seen = ""
@@ -387,13 +396,14 @@ object PinTyper {
         attempts = 0
     }
 
-    fun armApp() {
+    fun armApp(pkg: String = "") {
         mode = "app"
-        armedUntil = System.currentTimeMillis() + 20_000L
+        targetPkg = pkg
+        armedUntil = System.currentTimeMillis() + 25_000L
         typing = false
         seen = ""
         lastUsePassClick = 0L
-        waitBoxUntil = 0L
+        waitBoxUntil = System.currentTimeMillis() + 900L
         attempts = 0
     }
 
@@ -402,6 +412,7 @@ object PinTyper {
     fun disarm() {
         armedUntil = 0L
         typing = false
+        targetPkg = ""
     }
 }
 
@@ -779,7 +790,7 @@ class WishActivity : Activity() {
         if (platform == "whatsapp" && number.isNotBlank()) {
             WishState.arm(name, wasLocked)
             if (PinStore.hasApp(this)) {
-                PinTyper.armApp()
+                PinTyper.armApp("com.whatsapp")
                 WaSendService.instance?.kickPinRetry()
             }
             val uri = Uri.parse("https://wa.me/$number?text=" + Uri.encode(message))
@@ -846,7 +857,12 @@ class WaSendService : AccessibilityService() {
     override fun onInterrupt() {}
 
     fun kickPinRetry() {
-        schedulePinRetry(1300L)
+        schedulePinRetry(1000L)
+    }
+
+    fun isLockScreenVisible(): Boolean {
+        val root = rootInActiveWindow ?: return PinTyper.isArmed()
+        return isActualLockScreen(root)
     }
 
     private fun schedulePinRetry(delayMs: Long) {
@@ -1215,12 +1231,18 @@ class WaSendService : AccessibilityService() {
     private fun isActualLockScreen(root: AccessibilityNodeInfo): Boolean {
         val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
         if (km.isKeyguardLocked) return true
+        val pkg = (root.packageName?.toString() ?: "").lowercase(Locale.ROOT)
+        if (pkg.contains("applock") || pkg.contains("systemmanager") ||
+            pkg.contains("securitycenter") || pkg.contains("keyguard")
+        ) {
+            return true
+        }
         if (findUsePasswordButton(root, 0) != null) return true
         if (hasPinKeypad(root, 0)) return true
         val txt = collectText(root, 0).lowercase(Locale.ROOT)
         return txt.contains("enter custom pin") || txt.contains("enter privacy password") ||
             txt.contains("app lock") || txt.contains("verify face") || txt.contains("unlock with") ||
-            txt.contains("enter pin")
+            txt.contains("enter pin") || txt.contains("access ") && txt.contains("pin")
     }
 
     private fun hasPinKeypad(n: AccessibilityNodeInfo?, depth: Int): Boolean {
@@ -1270,18 +1292,16 @@ class WaSendService : AccessibilityService() {
     private fun tryTypePin() {
         val pin = if (PinTyper.mode == "app") PinStore.getApp(this) else PinStore.getScreen(this)
         if (pin.isNullOrEmpty()) return
-        if (PinTyper.attempts >= 2) return
+        if (PinTyper.attempts >= 3) {
+            PinTyper.disarm()
+            return
+        }
 
         val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
         val root = rootInActiveWindow
         val pkg = root?.packageName?.toString() ?: ""
 
         if (PinTyper.mode == "screen" && !km.isKeyguardLocked) {
-            PinTyper.disarm()
-            return
-        }
-        if (pkg.startsWith("com.whatsapp")) return
-        if (root != null && PinTyper.mode == "app" && !isActualLockScreen(root)) {
             PinTyper.disarm()
             return
         }
@@ -1292,13 +1312,28 @@ class WaSendService : AccessibilityService() {
             return
         }
 
+        if (PinTyper.mode == "app") {
+            if (pkg == packageName || pkg.contains("launcher", true)) {
+                schedulePinRetry(650L)
+                return
+            }
+            if (root != null && PinTyper.targetPkg.isNotEmpty() && pkg == PinTyper.targetPkg && !isActualLockScreen(root)) {
+                PinTyper.disarm()
+                return
+            }
+            if (root != null && !isActualLockScreen(root)) {
+                schedulePinRetry(650L)
+                return
+            }
+        }
+
         if (root != null && now - PinTyper.lastUsePassClick > 2000L) {
             val usePass = findUsePasswordButton(root, 0)
             if (usePass != null) {
                 PinTyper.lastUsePassClick = now
-                PinTyper.waitBoxUntil = now + 1200L
+                PinTyper.waitBoxUntil = now + 1100L
                 usePass.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                schedulePinRetry(1300L)
+                schedulePinRetry(1200L)
                 return
             }
         }
@@ -1314,14 +1349,18 @@ class WaSendService : AccessibilityService() {
                 ok?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 handler.postDelayed({
                     PinTyper.typing = false
-                    if (PinTyper.mode == "screen" && !km.isKeyguardLocked) PinTyper.disarm()
-                }, 2000)
-            }, 600)
+                    val r2 = rootInActiveWindow
+                    val unlockedNow = if (PinTyper.mode == "screen") !km.isKeyguardLocked
+                    else (r2 != null && !isActualLockScreen(r2) && r2.packageName?.toString() != packageName)
+                    if (unlockedNow) PinTyper.disarm()
+                    else if (PinTyper.isArmed()) schedulePinRetry(1200L)
+                }, 1600)
+            }, 500)
             return
         }
 
         val dm = resources.displayMetrics
-        val minKeyY = (dm.heightPixels * 0.55f).toInt()
+        val minKeyY = (dm.heightPixels * 0.45f).toInt()
 
         PinTyper.typing = true
         PinTyper.attempts++
@@ -1342,7 +1381,7 @@ class WaSendService : AccessibilityService() {
                     val pt = keypadPoint(d, dm.widthPixels, dm.heightPixels)
                     if (pt != null) tapPoint(pt.first, pt.second)
                 }
-            }, 450L * (i + 1))
+            }, 420L * (i + 1))
         }
         handler.postDelayed({
             val r = rootInActiveWindow
@@ -1350,13 +1389,16 @@ class WaSendService : AccessibilityService() {
             ok?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             handler.postDelayed({
                 PinTyper.typing = false
-                if (PinTyper.mode == "screen" && !km.isKeyguardLocked) {
+                val r2 = rootInActiveWindow
+                val unlockedNow = if (PinTyper.mode == "screen") !km.isKeyguardLocked
+                else (r2 != null && !isActualLockScreen(r2) && r2.packageName?.toString() != packageName)
+                if (unlockedNow) {
                     PinTyper.disarm()
-                } else if (PinTyper.attempts < 2 && PinTyper.isArmed()) {
+                } else if (PinTyper.attempts < 3 && PinTyper.isArmed()) {
                     schedulePinRetry(1200L)
                 }
-            }, 1800)
-        }, 450L * (pin.length + 1) + 300)
+            }, 1600)
+        }, 420L * (pin.length + 1) + 300)
     }
 
     private fun findKey(n: AccessibilityNodeInfo?, d: Char, depth: Int, minY: Int): AccessibilityNodeInfo? {
